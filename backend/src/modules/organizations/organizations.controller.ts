@@ -24,7 +24,7 @@ export async function createOrganizationController(
       throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
     }
 
-    const result = await onboardOrganization(req.auth.userId, req.body as CreateOrganizationInput);
+    const result = await onboardOrganization(req.auth, req.body as CreateOrganizationInput);
     res.status(201).json(result);
   } catch (err) {
     next(err);
@@ -58,7 +58,7 @@ export async function selectOrganizationController(
       throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required.');
     }
 
-    const result = await selectOrganization(req.auth.userId, req.body as SelectOrganizationInput);
+    const result = await selectOrganization(req.auth, req.body as SelectOrganizationInput);
     res.status(200).json(result);
   } catch (err) {
     next(err);

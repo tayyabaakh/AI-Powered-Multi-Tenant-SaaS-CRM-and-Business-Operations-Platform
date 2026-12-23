@@ -38,7 +38,7 @@ nexacrm/
 ├── backend/           # Express + TypeScript modular monolith API & future worker
 ├── ai-service/        # Stateless Python + FastAPI AI service
 ├── infra/             # Infrastructure documentation & future n8n workflow templates
-├── .github/workflows/ # CI/CD pipelines (implemented in Phase 8)
+├── .github/workflows/ # CI checks (deployment added in Phase 8)
 ├── .env.example       # Root environment variable reference (placeholders only)
 ├── GEMINI.md          # This permanent development guide
 └── README.md          # Quickstart and local run commands

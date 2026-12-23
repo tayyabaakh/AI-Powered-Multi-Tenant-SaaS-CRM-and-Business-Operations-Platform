@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { mock } from 'node:test';
+import type * as SessionsRepository from '../modules/auth/sessions.repository.js';
 import type * as OrganizationsRepository from '../modules/organizations/organizations.repository.js';
 import type {
   OrganizationMembershipRecord,
@@ -9,7 +10,8 @@ import type { OrganizationRole } from '../modules/rbac/permissions.js';
 import type * as UsersRepository from '../modules/users/users.repository.js';
 import type { AuthLookupUser, SafeUser } from '../modules/users/users.repository.js';
 import { startTestServer, type TestServer } from './http-server.js';
-import { applyOfflineTestEnv } from './offline-env.js';
+import { signAccessToken, signOrgAccessToken } from '../modules/auth/jwt.js';
+import { TEST_JWT_CONFIG, applyOfflineTestEnv } from './offline-env.js';
 
 type StoredUser = SafeUser & { passwordHash: string };
 
@@ -17,6 +19,12 @@ export interface HttpHarness extends TestServer {
   users: Map<string, StoredUser>;
   organizations: Map<string, OrganizationRecord>;
   memberships: OrganizationMembershipRecord[];
+  /** Usable sessions: session ID to user ID. Remove one to end it. */
+  sessions: Map<string, string>;
+  addSession: (userId: string) => string;
+  /** Starts a session and signs a token for it, without checking anything. */
+  identityToken: (userId: string) => Promise<{ token: string }>;
+  organizationToken: (userId: string, organizationId: string) => Promise<{ token: string }>;
   addUser: (input?: Partial<StoredUser>) => StoredUser;
   addOrganization: (input?: Partial<OrganizationRecord>) => OrganizationRecord;
   addMember: (
@@ -47,6 +55,13 @@ export async function startHttpHarness(env: Record<string, string> = {}): Promis
   const users = new Map<string, StoredUser>();
   const organizations = new Map<string, OrganizationRecord>();
   const memberships: OrganizationMembershipRecord[] = [];
+  const sessions = new Map<string, string>();
+
+  const addSession: HttpHarness['addSession'] = (userId) => {
+    const sessionId = crypto.randomUUID();
+    sessions.set(sessionId, userId);
+    return sessionId;
+  };
 
   const findByEmail = (email: string): StoredUser | undefined =>
     [...users.values()].find((user) => user.email.toLowerCase() === email.toLowerCase());
@@ -147,6 +162,19 @@ export async function startHttpHarness(env: Record<string, string> = {}): Promis
       );
       return organization && membership ? { organization, membership } : null;
     },
+    findUserAccess: async ({ userId, sessionId }, organizationId) => {
+      const user = users.get(userId);
+      if (!user) return null;
+      const organization = organizations.get(organizationId);
+      const membership = memberships.find(
+        (item) => item.organizationId === organizationId && item.userId === userId,
+      );
+      return {
+        userStatus: user.status,
+        isSessionActive: sessions.get(sessionId) === userId,
+        resolved: organization && membership ? { organization, membership } : null,
+      };
+    },
     updateOrganizationInTenant: async (organizationId, updates) => {
       const organization = organizations.get(organizationId);
       return organization ? Object.assign(organization, updates) : null;
@@ -155,6 +183,25 @@ export async function startHttpHarness(env: Record<string, string> = {}): Promis
       memberships.filter((item) => item.organizationId === organizationId),
   };
 
+  // Signing in needs a session store; sessions themselves are tested on PostgreSQL.
+  const sessionsRepository: Omit<typeof SessionsRepository, 'isActiveSessionOfUser'> = {
+    createRefreshSession: async ({ userId, sessionId }) => {
+      sessions.set(sessionId, userId);
+      return { expiresAt: new Date(Date.now() + 60_000) };
+    },
+    findSessionAccess: async ({ userId, sessionId }) => {
+      const user = users.get(userId);
+      return user
+        ? { userStatus: user.status, isSessionActive: sessions.get(sessionId) === userId }
+        : null;
+    },
+    rotateRefreshSession: async () => ({ status: 'unknown' }),
+    revokeRefreshSession: async () => {},
+  };
+
+  mock.module(new URL('../modules/auth/sessions.repository.ts', import.meta.url).href, {
+    namedExports: sessionsRepository,
+  });
   mock.module(new URL('../modules/users/users.repository.ts', import.meta.url).href, {
     namedExports: usersRepository,
   });
@@ -169,6 +216,15 @@ export async function startHttpHarness(env: Record<string, string> = {}): Promis
     users,
     organizations,
     memberships,
+    sessions,
+    addSession,
+    identityToken: (userId) =>
+      signAccessToken({ userId, sessionId: addSession(userId) }, TEST_JWT_CONFIG),
+    organizationToken: (userId, organizationId) =>
+      signOrgAccessToken(
+        { userId, sessionId: addSession(userId), organizationId },
+        TEST_JWT_CONFIG,
+      ),
     addUser,
     addOrganization,
     addMember,

@@ -12,8 +12,13 @@ export interface JwtConfig {
   orgTokenTtlSeconds: number;
 }
 
-export interface VerifiedTokenPayload {
+/** The user and the refresh session (its family ID) that every token is bound to. */
+export interface SessionIdentity {
   userId: string;
+  sessionId: string;
+}
+
+export interface VerifiedTokenPayload extends SessionIdentity {
   tokenType: JwtTokenType;
   tokenId: string;
   organizationId?: string;
@@ -53,18 +58,20 @@ export async function getDefaultJwtConfig(): Promise<JwtConfig> {
 
 /**
  * Signs a short-lived identity-only JWT access token (`typ: 'access'`).
+ * The `sid` claim lets every request check that the session has not ended.
  * Deliberately excludes RBAC roles, permissions, and organization IDs.
  */
 export async function signAccessToken(
-  userId: string,
+  identity: SessionIdentity,
   config?: JwtConfig,
 ): Promise<{ token: string; expiresIn: number }> {
   const cfg = config ?? (await getDefaultJwtConfig());
-  const parsedUserId = uuidSchema.parse(userId);
+  const parsedUserId = uuidSchema.parse(identity.userId);
+  const sid = uuidSchema.parse(identity.sessionId);
   const nowSeconds = Math.floor(Date.now() / 1000);
   const tokenId = crypto.randomUUID();
 
-  const token = await new SignJWT({ typ: 'access' })
+  const token = await new SignJWT({ typ: 'access', sid })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject(parsedUserId)
     .setIssuer(cfg.issuer)
@@ -83,16 +90,17 @@ export async function signAccessToken(
  * Deliberately excludes RBAC roles/permissions so live role changes take effect immediately.
  */
 export async function signOrgAccessToken(
-  input: { userId: string; organizationId: string },
+  input: SessionIdentity & { organizationId: string },
   config?: JwtConfig,
 ): Promise<{ token: string; expiresIn: number }> {
   const cfg = config ?? (await getDefaultJwtConfig());
   const parsedUserId = uuidSchema.parse(input.userId);
+  const sid = uuidSchema.parse(input.sessionId);
   const parsedOrgId = uuidSchema.parse(input.organizationId);
   const nowSeconds = Math.floor(Date.now() / 1000);
   const tokenId = crypto.randomUUID();
 
-  const token = await new SignJWT({ typ: 'org_access', orgId: parsedOrgId })
+  const token = await new SignJWT({ typ: 'org_access', sid, orgId: parsedOrgId })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject(parsedUserId)
     .setIssuer(cfg.issuer)
@@ -123,10 +131,11 @@ export async function verifyJwtToken(
 
   const subCheck = uuidSchema.safeParse(payload.sub);
   const jtiCheck = uuidSchema.safeParse(payload.jti);
+  const sidCheck = uuidSchema.safeParse(payload['sid']);
   const typ = payload['typ'];
 
-  if (!subCheck.success || !jtiCheck.success) {
-    throw new Error('Invalid token subject or token ID.');
+  if (!subCheck.success || !jtiCheck.success || !sidCheck.success) {
+    throw new Error('Invalid token subject, token ID, or session ID.');
   }
 
   if (typ !== 'access' && typ !== 'org_access') {
@@ -145,6 +154,7 @@ export async function verifyJwtToken(
 
     return {
       userId: subCheck.data,
+      sessionId: sidCheck.data,
       tokenType: 'org_access',
       tokenId: jtiCheck.data,
       organizationId: orgIdCheck.data,
@@ -155,6 +165,7 @@ export async function verifyJwtToken(
 
   return {
     userId: subCheck.data,
+    sessionId: sidCheck.data,
     tokenType: 'access',
     tokenId: jtiCheck.data,
     issuedAt: payload.iat,

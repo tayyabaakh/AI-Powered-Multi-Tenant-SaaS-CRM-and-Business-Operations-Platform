@@ -106,7 +106,8 @@ export function useTestDatabaseEnv(): void {
   const testEnv = readEnvFile('../../.env.test');
   const applicationEnv = readEnvFile('../../.env');
   const databaseUrl = assertSafeTestDatabaseUrl(
-    testEnv['TEST_DATABASE_URL'] ?? process.env['TEST_DATABASE_URL'],
+    // The shell wins, so a suite started against the local database cannot be redirected.
+    process.env['TEST_DATABASE_URL'] ?? testEnv['TEST_DATABASE_URL'],
     [
       applicationEnv['DATABASE_URL'],
       applicationEnv['DIRECT_DATABASE_URL'],

@@ -1,3 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { parse } from 'dotenv';
+
+// drizzle.config.ts loads this file as CommonJS, which cannot resolve relative `.js` imports.
+
 /**
  * Server-side limit applied transaction-locally by the helpers in `tenant.ts`. It is not set
  * on the pool because node-postgres sends that as a startup parameter, which PgBouncer
@@ -99,7 +105,8 @@ export function parseSafeDbTarget(rawUrl: string): SafeDatabaseTarget | null {
     database: decodeURIComponent(database),
     isPooled: parsed.hostname.includes('-pooler'),
     sslMode: parsed.searchParams.get('sslmode'),
-    isLocal: LOCAL_HOSTS.has(parsed.hostname.toLowerCase()),
+    // node-postgres lets a `host` query parameter replace the URL's own host.
+    isLocal: LOCAL_HOSTS.has(parsed.hostname.toLowerCase()) && !parsed.searchParams.has('host'),
   };
 }
 
@@ -202,4 +209,52 @@ export function normalizePoolConnectionString(connectionString: string): string 
   }
 
   return parsed.toString();
+}
+
+export const REMOTE_DATABASE_FLAG = 'ALLOW_REMOTE_DATABASE';
+
+function isStoredInEnvFile(name: string, directory: string): boolean {
+  const envPath = path.join(directory, '.env');
+  return fs.existsSync(envPath) && name in parse(fs.readFileSync(envPath));
+}
+
+/**
+ * True only when the flag was set in the shell for this command. A flag stored in `.env` does
+ * not count, because it would silently apply to every later command.
+ */
+export function isRemoteDatabaseAllowed(directory = process.cwd()): boolean {
+  return (
+    process.env[REMOTE_DATABASE_FLAG] === 'true' &&
+    !isStoredInEnvFile(REMOTE_DATABASE_FLAG, directory)
+  );
+}
+
+/**
+ * True when the API runs in production, which must reach a remote database. NODE_ENV has to
+ * come from the hosting environment or the shell: stored in a developer's `.env`, it would
+ * silently switch off the protection for every local run.
+ */
+export function isProductionRuntime(
+  nodeEnv: string | undefined,
+  directory = process.cwd(),
+): boolean {
+  return nodeEnv === 'production' && !isStoredInEnvFile('NODE_ENV', directory);
+}
+
+/**
+ * Returns why a database URL must not be used, or null when it may be. Everything except a
+ * loopback address is remote. Never includes the URL or its hostname in the message.
+ */
+export function remoteDatabaseRefusal(url: string | undefined, label: string): string | null {
+  if (!url || parseSafeDbTarget(url.trim())?.isLocal || isRemoteDatabaseAllowed()) {
+    return null;
+  }
+  return `${label} points to a remote database. Use "npm run dev" for local development, or set ${REMOTE_DATABASE_FLAG}=true in the shell (not in .env) for this command only`;
+}
+
+export function assertDatabaseAccessAllowed(url: string | undefined, label: string): void {
+  const refusal = remoteDatabaseRefusal(url, label);
+  if (refusal) {
+    throw new Error(refusal);
+  }
 }

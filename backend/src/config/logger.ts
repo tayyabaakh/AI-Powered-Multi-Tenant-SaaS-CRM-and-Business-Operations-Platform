@@ -17,6 +17,7 @@ export const logger = pino({
       '*.accessToken',
       '*.orgAccessToken',
       '*.refreshToken',
+      '*.tokenHash',
       '*.secret',
       '*.JWT_ACCESS_SECRET',
       '*.jwtAccessSecret',

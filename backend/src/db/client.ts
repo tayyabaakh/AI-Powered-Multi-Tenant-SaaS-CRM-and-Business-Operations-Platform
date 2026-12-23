@@ -90,7 +90,7 @@ export async function connectDb(): Promise<void> {
       sslRequired: target?.sslMode !== 'disable',
       latencyMs: health.latencyMs,
     },
-    'Neon PostgreSQL runtime pool connected',
+    'PostgreSQL runtime pool connected',
   );
 }
 

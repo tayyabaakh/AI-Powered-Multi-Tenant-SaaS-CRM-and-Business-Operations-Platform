@@ -20,6 +20,13 @@ export const userStatusEnum = pgEnum('user_status', [
   'deactivated',
 ]);
 
+export const sessionRevokeReasonEnum = pgEnum('session_revoke_reason', [
+  'logout',
+  'token_reuse',
+  'replaced',
+  'user_inactive',
+]);
+
 export const organizationRoleEnum = pgEnum('organization_role', [
   'owner',
   'admin',

@@ -6,6 +6,7 @@ export interface ApiResponse {
   text: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- arbitrary JSON under assertion
   body: any;
+  headers: Headers;
 }
 
 export interface RequestOptions {
@@ -48,7 +49,12 @@ export async function startTestServer(): Promise<TestServer> {
             : {}),
       });
       const text = await response.text();
-      return { status: response.status, text, body: JSON.parse(text) };
+      return {
+        status: response.status,
+        text,
+        body: text ? JSON.parse(text) : undefined,
+        headers: response.headers,
+      };
     },
     close: async () => {
       server.closeAllConnections();

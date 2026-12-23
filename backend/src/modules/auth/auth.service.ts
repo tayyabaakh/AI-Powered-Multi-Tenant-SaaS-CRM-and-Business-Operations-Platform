@@ -18,6 +18,11 @@ export interface AuthResult {
   expiresIn: number;
 }
 
+/** `sessionId` is for the server only: it names the session that is about to be started. */
+export interface SignInResult extends AuthResult {
+  sessionId: string;
+}
+
 export interface AuthServiceDeps {
   db?: AppDatabase;
   jwtConfig?: JwtConfig;
@@ -32,7 +37,7 @@ export interface AuthServiceDeps {
 export async function registerUser(
   input: RegisterInput,
   deps: AuthServiceDeps = {},
-): Promise<AuthResult> {
+): Promise<SignInResult> {
   const userId = crypto.randomUUID();
   const passwordHash = await hashPassword(input.password);
   const createUserImpl = deps.createUserFn ?? createUser;
@@ -55,11 +60,16 @@ export async function registerUser(
     throw err;
   }
 
-  const { token, expiresIn } = await signAccessToken(user.id, deps.jwtConfig);
+  const sessionId = crypto.randomUUID();
+  const { token, expiresIn } = await signAccessToken(
+    { userId: user.id, sessionId },
+    deps.jwtConfig,
+  );
   return {
     user,
     accessToken: token,
     expiresIn,
+    sessionId,
   };
 }
 
@@ -70,7 +80,7 @@ export async function registerUser(
 export async function loginUser(
   input: LoginInput,
   deps: AuthServiceDeps = {},
-): Promise<AuthResult> {
+): Promise<SignInResult> {
   const lookupUserImpl = deps.lookupUserFn ?? lookupUserForAuthByEmail;
   const user = await lookupUserImpl(input.email, deps.db);
 
@@ -84,7 +94,11 @@ export async function loginUser(
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
   }
 
-  const { token, expiresIn } = await signAccessToken(user.id, deps.jwtConfig);
+  const sessionId = crypto.randomUUID();
+  const { token, expiresIn } = await signAccessToken(
+    { userId: user.id, sessionId },
+    deps.jwtConfig,
+  );
 
   return {
     user: {
@@ -95,5 +109,6 @@ export async function loginUser(
     },
     accessToken: token,
     expiresIn,
+    sessionId,
   };
 }

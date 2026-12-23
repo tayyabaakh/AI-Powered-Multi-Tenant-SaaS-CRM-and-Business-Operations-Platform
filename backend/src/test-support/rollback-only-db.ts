@@ -104,7 +104,7 @@ export async function openRollbackOnlyDb(databaseUrl: string): Promise<RollbackO
   const inSavepoint = <T>(callback: (tx: TenantTransaction) => Promise<T>): Promise<T> =>
     outer.transaction(async (tx) => {
       await tx.execute(
-        sql`SELECT set_config('app.current_org_id', '', true), set_config('app.current_user_id', '', true), set_config('app.auth_lookup_email', '', true)`,
+        sql`SELECT set_config('app.current_org_id', '', true), set_config('app.current_user_id', '', true), set_config('app.auth_lookup_email', '', true), set_config('app.refresh_token_hash', '', true)`,
       );
       return callback(tx);
     });

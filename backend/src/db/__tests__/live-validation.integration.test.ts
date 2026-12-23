@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { before, describe, it, mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'dotenv';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { registerCleanupTest } from '../../test-support/cleanup.js';
@@ -17,6 +17,7 @@ import {
 import { signAccessToken } from '../../modules/auth/jwt.js';
 import type { AppDatabase } from '../client.js';
 import {
+  assertDatabaseAccessAllowed,
   buildPoolSslConfig,
   normalizePoolConnectionString,
   validateDatabaseUrl,
@@ -34,18 +35,28 @@ import {
  * anything behind. All writes happen in one transaction that can only be rolled back, and
  * every row touched is created by this run. The pooling checks write nothing.
  *
- * Runs only when LIVE_DB_STAGE says which privileges to expect:
- *   before-0003  migrations 0000 to 0002
- *   after-0003   migration 0003 applied as well
+ * Runs only with LIVE_DB_STAGE=after-0005. The API needs migration 0004 to sign anyone
+ * in, so there is nothing to validate before it; use db-review/phase4-preflight.sql for that.
+ *
+ * A remote database also needs ALLOW_REMOTE_DATABASE=true. `npm test` runs this suite against
+ * the local database (see local-postgres.test.ts).
  */
 const stage = process.env['LIVE_DB_STAGE'];
-if (stage !== undefined && stage !== 'before-0003' && stage !== 'after-0003') {
-  throw new Error('LIVE_DB_STAGE must be before-0003 or after-0003');
+if (stage !== undefined && stage !== 'after-0005') {
+  throw new Error('LIVE_DB_STAGE must be after-0005');
 }
-const restricted = stage === 'after-0003';
 
-const { users, organizations, organizationMembers, customers, contacts, deals, activities, notes } =
-  schema;
+const {
+  refreshSessions,
+  users,
+  organizations,
+  organizationMembers,
+  customers,
+  contacts,
+  deals,
+  activities,
+  notes,
+} = schema;
 
 const RLS_VIOLATION = /violates row-level security policy/i;
 const PERMISSION_DENIED = /permission denied/i;
@@ -59,6 +70,7 @@ function readDatabaseUrl(): string {
   if (!url || !result.ok) {
     throw new Error(result.errors.join('; '));
   }
+  assertDatabaseAccessAllowed(url, 'DATABASE_URL');
   return url.trim();
 }
 
@@ -167,10 +179,77 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
         }),
       );
       assert.equal(await login(email(status)), 401, status);
-      const { token } = await signAccessToken(id, TEST_JWT_CONFIG);
+      // With a usable session, so that only the status can be the reason for the refusal.
+      const sessionId = crypto.randomUUID();
+      await asUser(id, (tx) =>
+        tx.insert(refreshSessions).values({
+          familyId: sessionId,
+          userId: id,
+          tokenHash: crypto.randomBytes(32).toString('hex'),
+          expiresAt: sql`now() + interval '1 hour'`,
+          familyExpiresAt: sql`now() + interval '1 hour'`,
+        }),
+      );
+      const { token } = await signAccessToken({ userId: id, sessionId }, TEST_JWT_CONFIG);
       const existing = await api.request('/api/v1/users/me', { token });
       assert.equal(existing.status, 401, `${status} user with an existing token`);
     }
+  });
+
+  it('refreshes, detects reuse, and signs out, storing only hashes', async () => {
+    const cookieOf = (response: Awaited<ReturnType<typeof post>>): string =>
+      response.headers.getSetCookie()[0]?.split(';')[0] ?? '';
+    const send = (action: string, cookie: string) =>
+      api.request(`/api/v1/auth/${action}`, {
+        method: 'POST',
+        headers: { origin: 'http://localhost:5173', 'x-csrf-protection': '1', cookie },
+      });
+    const signIn = async () =>
+      cookieOf(await post('/api/v1/auth/login', { email: email('alice'), password: PASSWORD }));
+    const me = async (token: string) => (await api.request('/api/v1/users/me', { token })).status;
+
+    const first = await signIn();
+    const refreshed = await send('refresh', first);
+    assert.equal(refreshed.status, 200, refreshed.text);
+    assert.equal(refreshed.body.user.id, userA.id);
+    assert.equal((await send('refresh', first)).status, 409, 'repeated at once');
+    assert.equal(await me(refreshed.body.accessToken), 200);
+    assert.equal((await send('logout', cookieOf(refreshed))).status, 204);
+    assert.equal(await me(refreshed.body.accessToken), 401, 'access token after signing out');
+    assert.equal((await send('refresh', cookieOf(refreshed))).status, 401);
+
+    const reused = await signIn();
+    const latest = cookieOf(await send('refresh', reused));
+    await asUser(userA.id, (tx) =>
+      tx
+        .update(refreshSessions)
+        .set({ rotatedAt: sql`now() - interval '1 hour'` })
+        .where(and(isNull(refreshSessions.revokedAt), isNotNull(refreshSessions.rotatedAt))),
+    );
+    assert.equal((await send('refresh', reused)).status, 401, 'reused later');
+    assert.equal((await send('refresh', latest)).status, 401, 'same session');
+
+    await asUser(userB.id, async (tx) => {
+      const visible = await tx.select({ userId: refreshSessions.userId }).from(refreshSessions);
+      assert.ok(visible.length > 0 && visible.every((row) => row.userId === userB.id));
+    });
+    await assert.rejects(
+      asUser(userA.id, (tx) =>
+        tx.select({ hash: refreshSessions.tokenHash }).from(refreshSessions),
+      ),
+      PERMISSION_DENIED,
+    );
+  });
+
+  it('has the trigger that ends sessions when a status changes (0005)', async () => {
+    // The API may not change a status, so only the presence of the trigger can be checked here.
+    const { rows } = await db.execute(sql`
+      SELECT t.tgenabled AS enabled, p.prosecdef AS definer,
+             has_function_privilege(p.oid, 'EXECUTE') AS callable
+        FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+       WHERE t.tgrelid = 'public.users'::regclass
+         AND t.tgname = 'users_end_sessions_on_status_change_trg'`);
+    assert.deepEqual(rows, [{ enabled: 'O', definer: true, callable: false }]);
   });
 
   it('updates the own profile and requires the password to change the email', async () => {
@@ -239,7 +318,8 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
         .insert(organizationMembers)
         .values({ organizationId: orgB.id, userId: userA.id, role: 'viewer' }),
     );
-    const switched = await select(orgB.id, orgA.token);
+    assert.equal((await select(orgB.id, orgA.token)).status, 403, 'organization tokens cannot');
+    const switched = await select(orgB.id, userA.token);
     assert.equal(switched.status, 200, switched.text);
     const token = switched.body.orgAccessToken as string;
     assert.equal((await api.request(current, { token })).body.organization.id, orgB.id);
@@ -364,7 +444,7 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
       RLS_VIOLATION,
     );
 
-    // Identity rows of other tenants: hidden by RLS before 0003, not permitted at all after it.
+    // Identity rows cannot be deleted, and roles cannot be changed, for any tenant (0003).
     const attempts: Array<() => Promise<{ rowCount: number | null }>> = [
       () => asUser(userA.id, (tx) => tx.delete(users).where(eq(users.id, userB.id))),
       () => asOrg(orgA.id, (tx) => tx.delete(organizations).where(eq(organizations.id, orgB.id))),
@@ -386,8 +466,7 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
         ),
     ];
     for (const attempt of attempts) {
-      if (restricted) await assert.rejects(attempt(), PERMISSION_DENIED);
-      else assert.equal((await attempt()).rowCount, 0);
+      await assert.rejects(attempt(), PERMISSION_DENIED);
     }
   });
 
@@ -422,36 +501,32 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
     );
   });
 
-  it(
-    'refuses privileged changes even to own rows (0003)',
-    { skip: restricted ? false : 'needs migration 0003' },
-    async () => {
-      const self = eq(users.id, userA.id);
-      const own = eq(organizations.id, orgA.id);
-      const ownMembers = eq(organizationMembers.organizationId, orgA.id);
-      const attempts: Record<string, () => Promise<unknown>> = {
-        'user password': () =>
-          asUser(userA.id, (tx) => tx.update(users).set({ passwordHash: 'x' }).where(self)),
-        'user status': () =>
-          asUser(userA.id, (tx) => tx.update(users).set({ status: 'active' }).where(self)),
-        'user delete': () => asUser(userA.id, (tx) => tx.delete(users).where(self)),
-        'member role': () =>
-          asOrg(orgA.id, (tx) =>
-            tx.update(organizationMembers).set({ role: 'viewer' }).where(ownMembers),
-          ),
-        'member delete': () =>
-          asOrg(orgA.id, (tx) => tx.delete(organizationMembers).where(ownMembers)),
-        'organization plan': () =>
-          asOrg(orgA.id, (tx) =>
-            tx.update(organizations).set({ subscriptionPlan: 'enterprise' }).where(own),
-          ),
-        'organization delete': () => asOrg(orgA.id, (tx) => tx.delete(organizations).where(own)),
-      };
-      for (const [name, attempt] of Object.entries(attempts)) {
-        await assert.rejects(attempt(), PERMISSION_DENIED, name);
-      }
-    },
-  );
+  it('refuses privileged changes even to own rows (0003)', async () => {
+    const self = eq(users.id, userA.id);
+    const own = eq(organizations.id, orgA.id);
+    const ownMembers = eq(organizationMembers.organizationId, orgA.id);
+    const attempts: Record<string, () => Promise<unknown>> = {
+      'user password': () =>
+        asUser(userA.id, (tx) => tx.update(users).set({ passwordHash: 'x' }).where(self)),
+      'user status': () =>
+        asUser(userA.id, (tx) => tx.update(users).set({ status: 'active' }).where(self)),
+      'user delete': () => asUser(userA.id, (tx) => tx.delete(users).where(self)),
+      'member role': () =>
+        asOrg(orgA.id, (tx) =>
+          tx.update(organizationMembers).set({ role: 'viewer' }).where(ownMembers),
+        ),
+      'member delete': () =>
+        asOrg(orgA.id, (tx) => tx.delete(organizationMembers).where(ownMembers)),
+      'organization plan': () =>
+        asOrg(orgA.id, (tx) =>
+          tx.update(organizations).set({ subscriptionPlan: 'enterprise' }).where(own),
+        ),
+      'organization delete': () => asOrg(orgA.id, (tx) => tx.delete(organizations).where(own)),
+    };
+    for (const [name, attempt] of Object.entries(attempts)) {
+      await assert.rejects(attempt(), PERMISSION_DENIED, name);
+    }
+  });
 
   it('blocks access to an organization as soon as its owner suspends it', async () => {
     const current = '/api/v1/organizations/current';

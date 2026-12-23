@@ -143,27 +143,46 @@ describe('Drizzle Schema Structure & Multi-Tenant Design', () => {
   });
 });
 
-describe('Generated Migration SQL Security Audit (0000 to 0003)', () => {
+describe('Generated Migration SQL Security Audit (0000 to 0005)', () => {
   const migration0000 = readMigrationFile('0000_');
   const migration0001 = readMigrationFile('0001_');
   const migration0002 = readMigrationFile('0002_');
   const migration0003 = readMigrationFile('0003_');
-  const combinedSql = [migration0000, migration0001, migration0002, migration0003].join('\n');
+  const migration0004 = readMigrationFile('0004_');
+  const migration0005 = readMigrationFile('0005_');
+  const combinedSql = [
+    migration0000,
+    migration0001,
+    migration0002,
+    migration0003,
+    migration0004,
+    migration0005,
+  ].join('\n');
 
-  it('registers all 4 migrations in order inside meta/_journal.json', () => {
+  it('registers all 6 migrations in order inside meta/_journal.json', () => {
     const journalPath = path.join(migrationsDir, 'meta', '_journal.json');
     const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8')) as {
-      entries: Array<{ idx: number; tag: string }>;
+      entries: Array<{ idx: number; tag: string; when: number }>;
     };
-    assert.equal(journal.entries.length, 4);
+    assert.equal(journal.entries.length, 6);
     assert.equal(journal.entries[0]?.idx, 0);
     assert.equal(journal.entries[1]?.idx, 1);
     assert.equal(journal.entries[2]?.idx, 2);
     assert.equal(journal.entries[3]?.idx, 3);
+    assert.equal(journal.entries[4]?.idx, 4);
+    assert.equal(journal.entries[5]?.idx, 5);
     assert.ok(journal.entries[0]?.tag.startsWith('0000_'));
     assert.ok(journal.entries[1]?.tag.startsWith('0001_'));
     assert.ok(journal.entries[2]?.tag.startsWith('0002_'));
     assert.ok(journal.entries[3]?.tag.startsWith('0003_'));
+    assert.ok(journal.entries[4]?.tag.startsWith('0004_'));
+    assert.ok(journal.entries[5]?.tag.startsWith('0005_'));
+    // Drizzle skips a migration that is dated before the last applied one.
+    const dates = journal.entries.map((entry) => entry.when);
+    assert.deepEqual(
+      dates,
+      [...dates].sort((a, b) => a - b),
+    );
   });
 
   it('creates all 8 tables with no destructive or permissive catch-all statements', () => {
@@ -287,6 +306,49 @@ describe('Generated Migration SQL Security Audit (0000 to 0003)', () => {
     assert.match(migration0003, /RAISE EXCEPTION '0003 verification failed/);
     // Drizzle supplies the transaction; its own COMMIT or ROLLBACK would break atomicity.
     assert.doesNotMatch(migration0003, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
+  });
+
+  it('adds only refresh sessions, with forced RLS and minimal grants (0004)', () => {
+    assert.match(migration0004, /ALTER TABLE "refresh_sessions" FORCE ROW LEVEL SECURITY;/);
+    assert.deepEqual(
+      migration0004.match(/^(CREATE (TABLE|TYPE|FUNCTION)|ALTER TABLE|DROP) \S+/gm),
+      [
+        'CREATE TYPE "public"."session_revoke_reason"',
+        'CREATE TABLE "refresh_sessions"',
+        'ALTER TABLE "refresh_sessions"',
+        'ALTER TABLE "refresh_sessions"',
+        'ALTER TABLE "refresh_sessions"',
+      ],
+    );
+    // Any further grant must be a deliberate change to this test.
+    const grants = migration0004
+      .match(/^GRANT [\s\S]*?;/gm)
+      ?.map((grant) => grant.split(/\s+/).join(' '));
+    assert.deepEqual(grants, [
+      'GRANT INSERT, DELETE ON TABLE "public"."refresh_sessions" TO "nexacrm_app";',
+      'GRANT SELECT ("id", "family_id", "user_id", "created_at", "expires_at", "family_expires_at", "rotated_at", "revoked_at", "revoke_reason") ON TABLE "public"."refresh_sessions" TO "nexacrm_app";',
+      'GRANT UPDATE ("rotated_at", "revoked_at", "revoke_reason") ON TABLE "public"."refresh_sessions" TO "nexacrm_app";',
+    ]);
+    assert.doesNotMatch(migration0004, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
+  });
+
+  it('adds only the trigger that ends sessions, without giving the API anything (0005)', () => {
+    assert.deepEqual(
+      migration0005.match(/^(CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE)\b.*$/gm),
+      [
+        'CREATE POLICY "refresh_sessions_end_select_migrator_policy"',
+        'CREATE POLICY "refresh_sessions_end_update_migrator_policy"',
+        'CREATE FUNCTION "public"."end_sessions_on_status_change"()',
+        'REVOKE ALL ON FUNCTION "public"."end_sessions_on_status_change"() FROM PUBLIC, "nexacrm_app";--> statement-breakpoint',
+        'CREATE TRIGGER "users_end_sessions_on_status_change_trg"',
+      ],
+    );
+    assert.match(
+      migration0005,
+      /SECURITY DEFINER\s+SET search_path = pg_catalog, public, pg_temp\s/,
+    );
+    assert.doesNotMatch(migration0005, /TO "nexacrm_app"/);
+    assert.doesNotMatch(migration0005, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
   });
 });
 

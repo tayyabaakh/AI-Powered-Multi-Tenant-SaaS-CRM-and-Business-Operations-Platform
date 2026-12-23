@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, it, mock } from 'node:test';
 import { SignJWT } from 'jose';
 import { startHttpHarness, type HttpHarness } from '../../test-support/http-harness.js';
 import { TEST_JWT_CONFIG } from '../../test-support/offline-env.js';
-import { signAccessToken, signOrgAccessToken, verifyJwtToken } from '../auth/jwt.js';
+import { verifyJwtToken } from '../auth/jwt.js';
 import { hashPassword } from '../auth/password.js';
 
 const PASSWORD = 'Str0ng!Password#2026';
@@ -145,7 +145,7 @@ describe('Access token enforcement', () => {
   }
 
   it('accepts only a well-formed Bearer header', async () => {
-    const { token } = await signAccessToken(api.addUser().id, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(api.addUser().id);
     for (const authorization of [`Basic ${token}`, token, 'Bearer', `Bearer ${token} extra`]) {
       const res = await api.request(ME, { headers: { authorization } });
       assert.equal(res.status, 401, authorization.split(' ')[0]);
@@ -164,6 +164,7 @@ describe('Access token enforcement', () => {
     return new SignJWT({
       typ: 'access',
       sub: userId,
+      sid: api.addSession(userId),
       jti: crypto.randomUUID(),
       iss: TEST_JWT_CONFIG.issuer,
       aud: TEST_JWT_CONFIG.audience,
@@ -188,6 +189,9 @@ describe('Access token enforcement', () => {
     ['a token for another audience', { claims: { aud: 'someone-else' } }],
     ['a token without an expiry', { claims: { exp: undefined } }],
     ['a token without a token ID', { claims: { jti: undefined } }],
+    ['a token without a session', { claims: { sid: undefined } }],
+    ['a token of an unknown session', { claims: { sid: crypto.randomUUID() } }],
+    ['a token with a non-UUID session', { claims: { sid: "' OR true" } }],
     ['a token with a non-UUID subject', { claims: { sub: 'admin' } }],
     ['a token of an unknown type', { claims: { typ: 'refresh' } }],
     ['an organization token without an organization', { claims: { typ: 'org_access' } }],
@@ -199,6 +203,12 @@ describe('Access token enforcement', () => {
       assert.equal(res.body.error.code, 'INVALID_TOKEN');
     });
   }
+
+  it('rejects a token that names the session of another user', async () => {
+    const sid = api.addSession(api.addUser().id);
+    const token = await signCustom(api.addUser().id, { claims: { sid } });
+    assert.equal((await api.request(ME, { token })).status, 401);
+  });
 
   it('rejects garbage, unsigned, and payload-tampered tokens', async () => {
     const attacker = api.addUser();
@@ -225,11 +235,8 @@ describe('Users who are no longer active', () => {
     const user = api.addUser();
     const org = api.addOrganization();
     api.addMember(org.id, user.id, 'owner');
-    const identity = await signAccessToken(user.id, TEST_JWT_CONFIG);
-    const organization = await signOrgAccessToken(
-      { userId: user.id, organizationId: org.id },
-      TEST_JWT_CONFIG,
-    );
+    const identity = await api.identityToken(user.id);
+    const organization = await api.organizationToken(user.id, org.id);
     const CURRENT = '/api/v1/organizations/current';
     const attempts = [
       { path: ME, token: identity.token },
@@ -260,7 +267,7 @@ describe('Users who are no longer active', () => {
   });
 
   it('are not let through when the status check itself fails', async () => {
-    const { token } = await signAccessToken(api.addUser().id, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(api.addUser().id);
     const lookup = mock.method(api.users, 'get', () => {
       throw new Error('database unavailable');
     });
@@ -276,7 +283,7 @@ describe('Email change', () => {
   const newEmail = 'new@example.test';
   async function setup() {
     const user = api.addUser({ email: 'old@example.test', passwordHash });
-    const { token } = await signAccessToken(user.id, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(user.id);
     return { user, patch: (body: unknown) => api.request(ME, { method: 'PATCH', token, body }) };
   }
 
@@ -323,7 +330,7 @@ describe('Own profile', () => {
   it('uses only the token identity and never returns the hash', async () => {
     const alice = api.addUser({ name: 'Alice', passwordHash });
     const bob = api.addUser({ name: 'Bob', passwordHash });
-    const { token } = await signAccessToken(alice.id, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(alice.id);
 
     const read = await api.request(`${ME}?userId=${bob.id}`, {
       token,
@@ -341,7 +348,7 @@ describe('Own profile', () => {
 
   it('rejects changes to protected fields', async () => {
     const user = api.addUser({ passwordHash });
-    const { token } = await signAccessToken(user.id, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(user.id);
     for (const extra of [
       { id: crypto.randomUUID() },
       { status: 'suspended' },

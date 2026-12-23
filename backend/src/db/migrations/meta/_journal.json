@@ -29,6 +29,20 @@
       "when": 1798024581780,
       "tag": "0003_runtime_role_least_privilege",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798029923674,
+      "tag": "0004_refresh_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798033796124,
+      "tag": "0005_end_sessions_on_status_change",
+      "breakpoints": true
     }
   ]
 }

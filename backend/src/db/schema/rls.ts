@@ -14,6 +14,11 @@ export const nexacrmAppRole = pgRole('nexacrm_app').existing();
 export const currentOrgIdSql: SQL = sql`NULLIF(current_setting('app.current_org_id', true), '')::uuid`;
 
 /**
+ * Transaction-local identity of the authenticated user. NULL when unset, so RLS fails closed.
+ */
+export const currentUserIdSql: SQL = sql`NULLIF(current_setting('app.current_user_id', true), '')::uuid`;
+
+/**
  * Builds the standard set of four explicit tenant-isolation RLS policies
  * (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) scoped strictly to `nexacrm_app`.
  *

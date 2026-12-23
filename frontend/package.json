@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
+    "test": "node --experimental-strip-types --test tests/*.test.js",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

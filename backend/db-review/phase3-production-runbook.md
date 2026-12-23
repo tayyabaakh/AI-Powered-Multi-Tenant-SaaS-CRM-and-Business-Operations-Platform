@@ -1,5 +1,7 @@
 # Phase 3 production runbook: migration 0003
 
+**Completed.** Kept as a record. The `LIVE_DB_STAGE` values below no longer exist; see [the Phase 4 runbook](phase4-production-runbook.md).
+
 Target: Neon branch `production`, database `neondb`. Run commands from `backend/`.
 Stop at the first unexpected result.
 
@@ -11,25 +13,27 @@ Stop at the first unexpected result.
 
 ## 2. Apply
 
-| Step | Command | Role | Writes |
-|---|---|---|---|
-| a. Preflight | Run `phase3-preflight.sql` | `nexacrm_migrator` | None (read-only transaction) |
-| b. Validate before | `LIVE_DB_STAGE=before-0003 npm run test:live` | `nexacrm_app` | Rolled back |
-| c. Migrate | `npm run db:migrate` | `nexacrm_migrator` | Permissions, plus one history row |
-| d. Validate after | `LIVE_DB_STAGE=after-0003 npm run test:live` | `nexacrm_app` | Rolled back |
-| e. Connectivity | `npm run db:check` | `nexacrm_app` | None |
+| Step               | Command                                       | Role               | Writes                            |
+| ------------------ | --------------------------------------------- | ------------------ | --------------------------------- |
+| a. Preflight       | Run `phase3-preflight.sql`                    | `nexacrm_migrator` | None (read-only transaction)      |
+| b. Validate before | `LIVE_DB_STAGE=before-0003 npm run test:live` | `nexacrm_app`      | Rolled back                       |
+| c. Migrate         | `npm run db:migrate`                          | `nexacrm_migrator` | Permissions, plus one history row |
+| d. Validate after  | `LIVE_DB_STAGE=after-0003 npm run test:live`  | `nexacrm_app`      | Rolled back                       |
+| e. Connectivity    | `npm run db:check`                            | `nexacrm_app`      | None                              |
 
 In PowerShell, set the stage with `$env:LIVE_DB_STAGE = 'before-0003'`, then run the command.
+
+Steps b to e refuse a remote database by default. For the approved operation only, first run `$env:ALLOW_REMOTE_DATABASE = 'true'` in the shell (not in `.env`). When finished, run `Remove-Item Env:ALLOW_REMOTE_DATABASE`.
 
 Deploy the current API code before step c. Older code that still updates `subscription_plan` would fail after it.
 
 ## 3. If something goes wrong
 
-| Situation | Action |
-|---|---|
-| 0003 fails | Nothing to undo: its transaction rolls back and no history row is added. |
+| Situation                                          | Action                                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 0003 fails                                         | Nothing to undo: its transaction rolls back and no history row is added.                                                 |
 | 0003 succeeds but the API gets "permission denied" | Run `phase3-revert-0003.sql` as `nexacrm_migrator`. No data is lost. Then add a new migration that records the reversal. |
-| Data or schema is damaged | Last resort: Neon instant restore to the time from step 1. |
+| Data or schema is damaged                          | Last resort: Neon instant restore to the time from step 1.                                                               |
 
 **A Neon restore overwrites every database on the branch, so everything written after the restore point is lost from it.** It also briefly interrupts connections. Neon keeps the previous state in a `production_old_<timestamp>` branch. Restore from the branch's own history, not from another branch, so that `production` stays a root branch.
 

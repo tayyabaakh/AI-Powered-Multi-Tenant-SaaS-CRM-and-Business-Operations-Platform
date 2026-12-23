@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { env } from '../config/env.js';
 import { closePool, getPool } from './client.js';
-import { sanitizeDbError, validateDatabaseUrl } from './config.js';
+import { assertDatabaseAccessAllowed, sanitizeDbError, validateDatabaseUrl } from './config.js';
 
 interface RolePrivilegeRow {
   current_user: string;
@@ -15,6 +15,9 @@ interface RolePrivilegeRow {
 }
 
 async function runDatabaseCheck(): Promise<void> {
+  // Checked here as well because the environment check does not apply when NODE_ENV=production.
+  assertDatabaseAccessAllowed(env.DATABASE_URL, 'DATABASE_URL');
+
   let hasFailure = false;
 
   console.log('=== NexaCRM Database Configuration & Connectivity Check ===');
@@ -125,4 +128,7 @@ async function runDatabaseCheck(): Promise<void> {
   }
 }
 
-void runDatabaseCheck();
+void runDatabaseCheck().catch((err: unknown) => {
+  console.error('[fail]', sanitizeDbError(err).message);
+  process.exitCode = 1;
+});

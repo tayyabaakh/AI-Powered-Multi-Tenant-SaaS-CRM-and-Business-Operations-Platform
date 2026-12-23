@@ -1,11 +1,19 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { AppDatabase } from '../../db/client.js';
-import { organizationMembers, organizations } from '../../db/schema/index.js';
 import {
+  organizationMembers,
+  organizations,
+  refreshSessions,
+  users,
+} from '../../db/schema/index.js';
+import {
+  withMembershipTransaction,
   withTenantTransaction,
   withUserTransaction,
   type TenantTransaction,
 } from '../../db/tenant.js';
+import type { SessionIdentity } from '../auth/jwt.js';
+import { isActiveSessionOfUser, type SessionAccess } from '../auth/sessions.repository.js';
 import type { OrganizationRole } from '../rbac/permissions.js';
 
 export interface OrganizationRecord {
@@ -24,6 +32,16 @@ export interface OrganizationMembershipRecord {
   userId: string;
   role: OrganizationRole;
   joinedAt: Date;
+}
+
+export interface ResolvedMembership {
+  organization: OrganizationRecord;
+  membership: OrganizationMembershipRecord;
+}
+
+export interface UserAccess extends SessionAccess {
+  /** Null when the user is not a member of the organization. */
+  resolved: ResolvedMembership | null;
 }
 
 export interface UserOrganizationSummary {
@@ -140,22 +158,14 @@ export async function findMembershipInOrganization(
   organizationId: string,
   userId: string,
   db?: AppDatabase,
-): Promise<{ organization: OrganizationRecord; membership: OrganizationMembershipRecord } | null> {
+): Promise<ResolvedMembership | null> {
   return withTenantTransaction(
     organizationId,
     async (tx: TenantTransaction) => {
-      const [organization] = await tx
-        .select()
-        .from(organizations)
-        .where(eq(organizations.id, organizationId));
-
-      if (!organization) {
-        return null;
-      }
-
-      const [membership] = await tx
-        .select()
+      const [resolved] = await tx
+        .select({ organization: organizations, membership: organizationMembers })
         .from(organizationMembers)
+        .innerJoin(organizations, eq(organizations.id, organizationMembers.organizationId))
         .where(
           and(
             eq(organizationMembers.organizationId, organizationId),
@@ -163,11 +173,56 @@ export async function findMembershipInOrganization(
           ),
         );
 
-      if (!membership) {
+      return resolved ?? null;
+    },
+    db,
+  );
+}
+
+/**
+ * Reads the user's account status, whether their session is still usable, and their membership
+ * of one organization in a single query, so authenticating an organization-scoped request takes one transaction instead of two.
+ * Returns null when the user does not exist.
+ */
+export async function findUserAccess(
+  identity: SessionIdentity,
+  organizationId: string,
+  db?: AppDatabase,
+): Promise<UserAccess | null> {
+  const { userId, sessionId } = identity;
+  return withMembershipTransaction(
+    userId,
+    organizationId,
+    async (tx: TenantTransaction) => {
+      const [row] = await tx
+        .select({
+          userStatus: users.status,
+          activeTokenId: refreshSessions.id,
+          organization: organizations,
+          membership: organizationMembers,
+        })
+        .from(users)
+        .leftJoin(refreshSessions, isActiveSessionOfUser(sessionId))
+        .leftJoin(
+          organizationMembers,
+          and(
+            eq(organizationMembers.userId, users.id),
+            eq(organizationMembers.organizationId, organizationId),
+          ),
+        )
+        .leftJoin(organizations, eq(organizations.id, organizationMembers.organizationId))
+        .where(eq(users.id, userId));
+
+      if (!row) {
         return null;
       }
 
-      return { organization, membership };
+      const { userStatus, activeTokenId, organization, membership } = row;
+      return {
+        userStatus,
+        isSessionActive: activeTokenId !== null,
+        resolved: organization && membership ? { organization, membership } : null,
+      };
     },
     db,
   );

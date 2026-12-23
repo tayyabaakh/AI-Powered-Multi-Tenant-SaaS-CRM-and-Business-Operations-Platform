@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
 import { activities, contacts, customers, deals, notes } from './crm.js';
 import { organizationMembers, organizations } from './organizations.js';
+import { refreshSessions } from './sessions.js';
 import { users } from './users.js';
 
 export const organizationsRelations = relations(organizations, ({ many }) => ({
@@ -12,7 +13,12 @@ export const organizationsRelations = relations(organizations, ({ many }) => ({
   notes: many(notes),
 }));
 
+export const refreshSessionsRelations = relations(refreshSessions, ({ one }) => ({
+  user: one(users, { fields: [refreshSessions.userId], references: [users.id] }),
+}));
+
 export const usersRelations = relations(users, ({ many }) => ({
+  refreshSessions: many(refreshSessions),
   memberships: many(organizationMembers),
   assignedDeals: many(deals),
   assignedActivities: many(activities),

@@ -82,6 +82,7 @@ describe('Phase 2C — Password Hashing & Registration/Login', () => {
     assert.equal(verified.userId, result.user.id);
     assert.equal(verified.tokenType, 'access');
     assert.equal(verified.organizationId, undefined);
+    assert.equal(verified.sessionId, result.sessionId);
   });
 
   it('rejects duplicate email registration with 409 EMAIL_ALREADY_EXISTS', async () => {
@@ -181,7 +182,7 @@ describe('Phase 2C — Password Hashing & Registration/Login', () => {
 describe('Phase 2C — JWT Security & Auth Middleware', () => {
   it('rejects expired JWTs and tampered signatures', async () => {
     const userId = crypto.randomUUID();
-    const expiredToken = await new SignJWT({ typ: 'access' })
+    const expiredToken = await new SignJWT({ typ: 'access', sid: crypto.randomUUID() })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setSubject(userId)
       .setIssuer(TEST_JWT_CONFIG.issuer)
@@ -203,10 +204,13 @@ describe('Phase 2C — JWT Security & Auth Middleware', () => {
     assert.equal(expiredErr.code, 'INVALID_TOKEN');
 
     // Wrong signing secret (invalid signature)
-    const forgedToken = await signAccessToken(userId, {
-      ...TEST_JWT_CONFIG,
-      secret: 'different-signing-secret-that-is-also-at-least-32-bytes!',
-    });
+    const forgedToken = await signAccessToken(
+      { userId, sessionId: crypto.randomUUID() },
+      {
+        ...TEST_JWT_CONFIG,
+        secret: 'different-signing-secret-that-is-also-at-least-32-bytes!',
+      },
+    );
     const reqForged = { headers: { authorization: `Bearer ${forgedToken.token}` } } as Request;
     const mockForged = createMockNext();
     await requireAuth(reqForged, {} as Response, mockForged.next);
@@ -288,10 +292,11 @@ describe('Phase 2C — JWT Security & Auth Middleware', () => {
 describe('Phase 2C + 2D — Organization Onboarding, Selection & Switching', () => {
   it('assigns creator as owner with a server-generated UUID and issues an org_access token', async () => {
     const userId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
     let capturedOrgId = '';
 
     const result = await onboardOrganization(
-      userId,
+      { userId, sessionId },
       { name: 'Acme Corp', slug: 'acme-corp' },
       {
         jwtConfig: TEST_JWT_CONFIG,
@@ -324,6 +329,7 @@ describe('Phase 2C + 2D — Organization Onboarding, Selection & Switching', () 
     const verified = await verifyJwtToken(result.orgAccessToken, TEST_JWT_CONFIG);
     assert.equal(verified.tokenType, 'org_access');
     assert.equal(verified.organizationId, capturedOrgId);
+    assert.equal(verified.sessionId, sessionId);
   });
 
   it('denies unauthorized organization selection and isolates org switching tokens', async () => {
@@ -331,6 +337,7 @@ describe('Phase 2C + 2D — Organization Onboarding, Selection & Switching', () 
     const orgAId = crypto.randomUUID();
     const orgBId = crypto.randomUUID();
     const orgCId = crypto.randomUUID();
+    const identity = { userId, sessionId: crypto.randomUUID() };
     const memberships = new Map<string, 'owner' | 'viewer'>([
       [orgAId, 'owner'],
       [orgBId, 'viewer'],
@@ -364,14 +371,14 @@ describe('Phase 2C + 2D — Organization Onboarding, Selection & Switching', () 
 
     // Unauthorized org C rejected
     await assert.rejects(
-      () => selectOrganization(userId, { organizationId: orgCId }, deps),
+      () => selectOrganization(identity, { organizationId: orgCId }, deps),
       (err: unknown) =>
         err instanceof AppError && err.statusCode === 403 && err.code === 'ORG_ACCESS_DENIED',
     );
 
     // Switch Org A -> Org B produces a fresh token strictly scoped to Org B (no Org A retained)
-    const tokenA = await selectOrganization(userId, { organizationId: orgAId }, deps);
-    const tokenB = await selectOrganization(userId, { organizationId: orgBId }, deps);
+    const tokenA = await selectOrganization(identity, { organizationId: orgAId }, deps);
+    const tokenB = await selectOrganization(identity, { organizationId: orgBId }, deps);
     const parsedA = await verifyJwtToken(tokenA.orgAccessToken, TEST_JWT_CONFIG);
     const parsedB = await verifyJwtToken(tokenB.orgAccessToken, TEST_JWT_CONFIG);
 
@@ -464,7 +471,11 @@ describe('Phase 2D — RBAC Permission Matrix & Guardrails', () => {
 
   it('issues distinct org_access tokens without leaking RBAC claims inside JWT', async () => {
     const { token } = await signOrgAccessToken(
-      { userId: crypto.randomUUID(), organizationId: crypto.randomUUID() },
+      {
+        userId: crypto.randomUUID(),
+        sessionId: crypto.randomUUID(),
+        organizationId: crypto.randomUUID(),
+      },
       TEST_JWT_CONFIG,
     );
     const parts = token.split('.');

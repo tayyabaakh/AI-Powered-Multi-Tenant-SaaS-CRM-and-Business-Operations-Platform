@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import { after, before, it } from 'node:test';
 import { startHttpHarness, type HttpHarness } from '../../test-support/http-harness.js';
-import { TEST_JWT_CONFIG } from '../../test-support/offline-env.js';
-import { signAccessToken } from '../auth/jwt.js';
 
 // Separate file (and therefore process) because the limit is read once at import time.
 let api: HttpHarness;
 before(async () => {
-  api = await startHttpHarness({ AUTH_RATE_LIMIT_MAX: '2' });
+  api = await startHttpHarness({ AUTH_RATE_LIMIT_MAX: '2', REFRESH_RATE_LIMIT_MAX: '3' });
 });
 after(() => api.close());
 
@@ -27,7 +25,7 @@ it('blocks further login attempts once the limit is reached', async () => {
 
 it('limits password guesses through email changes per user, without limiting other updates', async () => {
   const update = async (userId: string, body: unknown) => {
-    const { token } = await signAccessToken(userId, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(userId);
     return (await api.request('/api/v1/users/me', { method: 'PATCH', token, body })).status;
   };
   const guess = { email: 'new@example.test', currentPassword: 'guess' };
@@ -51,4 +49,12 @@ it('ignores X-Forwarded-For by default, so clients cannot forge a new address', 
   await attempt('203.0.113.1');
   await attempt('203.0.113.2');
   assert.equal((await attempt('203.0.113.3')).status, 429);
+});
+
+it('limits refreshing separately from signing in', async () => {
+  const headers = { origin: 'http://localhost:5173', 'x-csrf-protection': '1' };
+  const refresh = async () =>
+    (await api.request('/api/v1/auth/refresh', { method: 'POST', headers })).status;
+  assert.deepEqual([await refresh(), await refresh(), await refresh()], [401, 401, 401]);
+  assert.equal(await refresh(), 429);
 });

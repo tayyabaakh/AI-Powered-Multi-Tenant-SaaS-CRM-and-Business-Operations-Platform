@@ -12,7 +12,7 @@ Production-oriented, multi-tenant SaaS CRM and Business Operations Platform with
 | `backend/` | Node.js, Express, TypeScript, Drizzle ORM, `pg` | Modular monolith REST API & system of record |
 | `ai-service/` | Python, FastAPI, Pydantic (Gemini API in Phase 6) | Stateless internal AI orchestration service |
 | `infra/` | Infrastructure notes & future n8n workflow templates | Operations & automation assets |
-| `.github/workflows/` | GitHub Actions (planned in Phase 8) | CI/CD pipelines |
+| `.github/workflows/` | GitHub Actions | Automated checks (deployment planned in Phase 8) |
 
 **Database (Phase 2+):** Neon PostgreSQL (managed cloud) with Row-Level Security (RLS).
 
@@ -39,9 +39,10 @@ npm run dev
 ```powershell
 cd backend
 npm install
-Copy-Item .env.example .env
 npm run dev
 ```
+
+This starts the API with its own local PostgreSQL database (PGlite). No `.env` file, Neon account or Docker is needed. See [Local database](./backend/docs/local-database.md) for resetting data, the safeguards for production, and how PGlite differs from Neon.
 
 Verify health: `http://localhost:4000/health`
 
@@ -61,4 +62,6 @@ Verify health: `http://127.0.0.1:8000/health`
 ## Current Status
 
 - **Phase 1 — Foundation & Monorepo Setup:** Complete (scaffolding, tooling, configs, health checks).
-- **Phase 2+:** Pending approval.
+- **Phase 2 — Database, Authentication & Organizations:** Complete.
+- **Phase 3 — Security Review & Tenant Isolation:** Complete (migrations `0000`–`0003`).
+- **Phase 4 — CRM:** In progress. Milestone 1 (local database, faster requests, CI) is complete. Milestone 2 ([secure sessions](./backend/docs/authentication.md)) is ready for review; migrations `0004` and `0005` have not been applied to production.

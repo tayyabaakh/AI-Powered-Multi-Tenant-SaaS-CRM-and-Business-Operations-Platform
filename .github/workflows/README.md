@@ -1,5 +1,9 @@
 # GitHub Actions Workflows
 
-Placeholder directory for CI/CD workflows (lint, typecheck, tests, cross-tenant RLS checks, and production build/deployment).
+`ci.yml` runs on every pull request and on every push to `master`:
 
-Workflow YAML files will be added in Phase 8 once automated test suites and deployment targets are in place.
+- **Backend:** formatting, lint, typecheck, and all tests, including tenant isolation on a local PGlite database.
+- **Frontend:** formatting, lint, typecheck, tests, and production build.
+
+It uses no secrets, never connects to Neon, and does not deploy. Deployment is planned for Phase 8.
+PGlite tests do not prove Neon compatibility; see [Local database](../../backend/docs/local-database.md).

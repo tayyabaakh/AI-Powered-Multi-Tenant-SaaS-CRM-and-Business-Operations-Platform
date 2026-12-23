@@ -5,8 +5,6 @@ import type { Request, Response } from 'express';
 import type { AppError } from '../../common/app-error.js';
 import { requirePermission } from '../../middleware/rbac.js';
 import { startHttpHarness, type HttpHarness } from '../../test-support/http-harness.js';
-import { TEST_JWT_CONFIG } from '../../test-support/offline-env.js';
-import { signAccessToken, signOrgAccessToken } from '../auth/jwt.js';
 import {
   canAccessResource,
   canManageRole,
@@ -114,10 +112,7 @@ describe('Organization routes', () => {
     const user = api.addUser();
     const org = api.addOrganization({ name: 'Original' });
     const membership = api.addMember(org.id, user.id, role);
-    const { token } = await signOrgAccessToken(
-      { userId: user.id, organizationId: org.id },
-      TEST_JWT_CONFIG,
-    );
+    const { token } = await api.organizationToken(user.id, org.id);
     return { user, org, membership, token };
   }
   const patch = (token: string, body: unknown) =>
@@ -172,7 +167,7 @@ describe('Organization routes', () => {
 
   it('denies suspended and archived organizations', async () => {
     const { user, org, token } = await setup('owner');
-    const identity = await signAccessToken(user.id, TEST_JWT_CONFIG);
+    const identity = await api.identityToken(user.id);
     for (const status of ['suspended', 'archived'] as const) {
       org.status = status;
       assert.equal((await api.request(CURRENT, { token })).status, 403);
@@ -188,7 +183,7 @@ describe('Organization routes', () => {
 
   it('requires an organization token, not just an identity token', async () => {
     const { user } = await setup('owner');
-    const { token } = await signAccessToken(user.id, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(user.id);
     const res = await api.request(CURRENT, { token });
     assert.equal(res.status, 403);
     assert.equal(res.body.error.code, 'ORG_CONTEXT_REQUIRED');
@@ -197,7 +192,7 @@ describe('Organization routes', () => {
   it('denies organizations the user does not belong to, even with a correctly signed token', async () => {
     const alice = await setup('owner');
     const bob = await setup('owner');
-    const identity = await signAccessToken(alice.user.id, TEST_JWT_CONFIG);
+    const identity = await api.identityToken(alice.user.id);
 
     for (const organizationId of [bob.org.id, crypto.randomUUID()]) {
       const selection = await api.request(SELECT, {
@@ -209,10 +204,7 @@ describe('Organization routes', () => {
       assert.equal(selection.body.error.code, 'ORG_ACCESS_DENIED');
     }
 
-    const { token } = await signOrgAccessToken(
-      { userId: alice.user.id, organizationId: bob.org.id },
-      TEST_JWT_CONFIG,
-    );
+    const { token } = await api.organizationToken(alice.user.id, bob.org.id);
     assert.equal((await api.request(CURRENT, { token })).status, 403);
     assert.equal((await api.request(MEMBERS, { token })).status, 403);
     assert.equal((await patch(token, { name: 'Hijacked' })).status, 403);
@@ -247,7 +239,7 @@ describe('Organization routes', () => {
   it('lists only the caller’s organizations and makes a new organization’s creator its owner', async () => {
     const alice = await setup('viewer');
     await setup('owner');
-    const { token } = await signAccessToken(alice.user.id, TEST_JWT_CONFIG);
+    const { token } = await api.identityToken(alice.user.id);
 
     const created = await api.request('/api/v1/organizations', {
       method: 'POST',

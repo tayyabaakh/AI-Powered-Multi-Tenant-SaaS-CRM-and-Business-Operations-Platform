@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth, requireOrgContext } from '../../middleware/auth.js';
+import { requireAuth, requireIdentityToken, requireOrgContext } from '../../middleware/auth.js';
 import { requirePermission } from '../../middleware/rbac.js';
 import { validateRequest } from '../../middleware/validate.js';
 import {
@@ -23,6 +23,7 @@ organizationsRouter.get('/', requireAuth, listMyOrganizationsController);
 organizationsRouter.post(
   '/',
   requireAuth,
+  requireIdentityToken,
   validateRequest({ body: createOrganizationSchema }),
   createOrganizationController,
 );
@@ -30,6 +31,7 @@ organizationsRouter.post(
 organizationsRouter.post(
   '/select',
   requireAuth,
+  requireIdentityToken,
   validateRequest({ body: selectOrganizationSchema }),
   selectOrganizationController,
 );

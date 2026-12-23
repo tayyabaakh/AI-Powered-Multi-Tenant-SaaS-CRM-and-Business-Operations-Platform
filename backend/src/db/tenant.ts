@@ -109,6 +109,65 @@ export async function withUserTransaction<T>(
 }
 
 /**
+ * Sets the user context of a running transaction, once the user is known from the database.
+ */
+export async function setCurrentUser(tx: TenantTransaction, userId: string): Promise<void> {
+  await tx.execute(sql`SELECT set_config('app.current_user_id', ${userId}, true)`);
+}
+
+/**
+ * Executes a callback that knows only a refresh token's hash. RLS then shows exactly the
+ * matching session row, and nothing else, until `setCurrentUser` is called. Any other identity
+ * is cleared first, because its rows would be visible as well.
+ */
+export async function withRefreshTokenTransaction<T>(
+  tokenHash: string,
+  callback: (tx: TenantTransaction) => Promise<T>,
+  db?: AppDatabase,
+): Promise<T> {
+  if (!/^[0-9a-f]{64}$/.test(tokenHash)) {
+    throw new Error('Invalid refresh token context: expected a SHA-256 hash');
+  }
+
+  const targetDb = db ?? (await import('./client.js')).getDb();
+
+  return runInTransaction(targetDb, async (tx) => {
+    await tx.execute(
+      sql`SELECT set_config('app.current_user_id', '', true), set_config('app.current_org_id', '', true), set_config('app.refresh_token_hash', ${tokenHash}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+    );
+    return callback(tx);
+  });
+}
+
+/**
+ * Executes a callback with both the user and the organization context set, so one query can
+ * check the user's account and their membership together.
+ *
+ * Neither ID may come from client input: both must be taken from a verified token.
+ */
+export async function withMembershipTransaction<T>(
+  userId: string,
+  organizationId: string,
+  callback: (tx: TenantTransaction) => Promise<T>,
+  db?: AppDatabase,
+): Promise<T> {
+  const parsedUserId = uuidSchema.safeParse(userId);
+  const parsedOrgId = uuidSchema.safeParse(organizationId);
+  if (!parsedUserId.success || !parsedOrgId.success) {
+    throw new Error('Invalid membership context: userId and organizationId must be valid UUIDs');
+  }
+
+  const targetDb = db ?? (await import('./client.js')).getDb();
+
+  return runInTransaction(targetDb, async (tx) => {
+    await tx.execute(
+      sql`SELECT set_config('app.current_user_id', ${parsedUserId.data}, true), set_config('app.current_org_id', ${parsedOrgId.data}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+    );
+    return callback(tx);
+  });
+}
+
+/**
  * Reads the currently active transaction-local tenant ID (returns `null` when unset).
  */
 export async function getCurrentOrgId(tx: TenantTransaction): Promise<string | null> {

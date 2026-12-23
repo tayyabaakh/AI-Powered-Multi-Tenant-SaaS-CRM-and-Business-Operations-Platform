@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { AppError } from '../../common/app-error.js';
 import type { AppDatabase } from '../../db/client.js';
 import { isUniqueViolation } from '../../db/errors.js';
-import { signOrgAccessToken, type JwtConfig } from '../auth/jwt.js';
+import { signOrgAccessToken, type JwtConfig, type SessionIdentity } from '../auth/jwt.js';
 import { getPermissionScope, type OrganizationRole } from '../rbac/permissions.js';
 import {
   createOrganizationWithOwner,
@@ -50,7 +50,7 @@ export interface OrganizationSelectionResult {
  * Never trusts client-provided organization IDs or roles.
  */
 export async function onboardOrganization(
-  userId: string,
+  identity: SessionIdentity,
   input: CreateOrganizationInput,
   deps: OrganizationServiceDeps = {},
 ): Promise<OrganizationOnboardingResult> {
@@ -64,7 +64,7 @@ export async function onboardOrganization(
         organizationId,
         name: input.name,
         slug: input.slug,
-        ownerUserId: userId,
+        ownerUserId: identity.userId,
       },
       deps.db,
     );
@@ -80,7 +80,7 @@ export async function onboardOrganization(
   }
 
   const { token, expiresIn } = await signOrgAccessToken(
-    { userId, organizationId: created.organization.id },
+    { ...identity, organizationId: created.organization.id },
     deps.jwtConfig,
   );
 
@@ -109,12 +109,12 @@ export async function getMyOrganizations(
  * organization-scoped JWT (switching organizations never retains previous tenant context).
  */
 export async function selectOrganization(
-  userId: string,
+  identity: SessionIdentity,
   input: SelectOrganizationInput,
   deps: OrganizationServiceDeps = {},
 ): Promise<OrganizationSelectionResult> {
   const findMembershipImpl = deps.findMembershipFn ?? findMembershipInOrganization;
-  const resolved = await findMembershipImpl(input.organizationId, userId, deps.db);
+  const resolved = await findMembershipImpl(input.organizationId, identity.userId, deps.db);
 
   if (!resolved || resolved.organization.status !== 'active') {
     throw new AppError(
@@ -125,7 +125,7 @@ export async function selectOrganization(
   }
 
   const { token, expiresIn } = await signOrgAccessToken(
-    { userId, organizationId: resolved.organization.id },
+    { ...identity, organizationId: resolved.organization.id },
     deps.jwtConfig,
   );
 
