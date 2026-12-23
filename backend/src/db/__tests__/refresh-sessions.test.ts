@@ -930,8 +930,8 @@ describe('Migrations 0004 and 0005', () => {
     return result?.rows[0];
   };
   const none = { has_function: false, triggers: 0 };
-  const reverted = { tables: 8, has_table: false, has_type: false, ...none, policies: 0 };
-  const with0004 = { tables: 9, has_table: true, has_type: true, ...none, policies: 5 };
+  const reverted = { tables: 9, has_table: false, has_type: false, ...none, policies: 0 };
+  const with0004 = { tables: 10, has_table: true, has_type: true, ...none, policies: 5 };
   const applied = { ...with0004, has_function: true, triggers: 1, policies: 7 };
 
   it('can be reverted completely and applied again, only by nexacrm_migrator', async () => {

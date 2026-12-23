@@ -17,7 +17,7 @@ The database listens on `127.0.0.1` only, but it does not check passwords. Do no
 
 ## Protection for the production database
 
-Outside `NODE_ENV=production`, the API server, `npm run db:migrate`, `npm run db:check` and `npm run test:live` refuse any database that is not on this computer. They stop before connecting. `NODE_ENV=production` counts only when it comes from the hosting environment or the shell; stored in `.env`, it does not lift the protection.
+Outside `NODE_ENV=production`, the API server, `npm run db:migrate`, `npm run db:release`, `npm run db:check` and `npm run test:live` refuse any database that is not on this computer. They stop before connecting. `NODE_ENV=production` counts only when it comes from the hosting environment or the shell; stored in `.env`, it does not lift the protection.
 
 An approved production operation has to opt in from the shell, for that session only:
 
@@ -52,4 +52,4 @@ What this means in practice:
 - Avoid PostgreSQL 19 features in migrations, because they would pass locally and fail on Neon.
 - Tenant isolation must come from RLS and transaction-local settings, never from session settings.
 
-Before a release that changes the database, use the approved production steps in [the runbook](../db-review/phase3-production-runbook.md) to check it on Neon.
+Before a release that changes the database, use the approved production steps in [the runbook](../db-review/phase4-production-runbook.md) to check it on Neon.

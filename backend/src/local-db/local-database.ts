@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import { withFirstMigrations } from '../db/release.js';
 
 const HOST = '127.0.0.1';
 const DATABASE = 'postgres';
@@ -18,13 +19,17 @@ export interface LocalDatabaseOptions {
   dataDir?: string;
   /** Defaults to any free port. */
   port?: number;
+  /** Stops after this many migrations. Tests use it to rehearse a release. */
+  migrations?: number;
+  /** Who the connections are. Only tests of the release tools use another role. */
+  role?: 'nexacrm_app' | 'nexacrm_migrator';
 }
 
 export interface LocalDatabase {
   /** Runtime connection string, equivalent to DATABASE_URL. The password is not checked. */
   url: string;
   /**
-   * Runs statements directly as another role, then returns to `nexacrm_app`. All connections
+   * Runs statements directly as another role, then returns to that of the connections. All connections
    * share one session, so call it only while no other query is running.
    */
   runAs: <T>(role: LocalRole, callback: (db: PGlite) => Promise<T>) => Promise<T>;
@@ -70,20 +75,24 @@ export async function startLocalDatabase(
   if (options.dataDir) {
     fs.mkdirSync(options.dataDir, { recursive: true });
   }
+  const role = options.role ?? 'nexacrm_app';
   const db = await PGlite.create(options.dataDir ? { dataDir: options.dataDir } : {});
 
-  const runAs: LocalDatabase['runAs'] = async (role, callback) => {
-    await db.exec(`SET SESSION AUTHORIZATION ${role}`);
+  const runAs: LocalDatabase['runAs'] = async (temporaryRole, callback) => {
+    await db.exec(`SET SESSION AUTHORIZATION ${temporaryRole}`);
     try {
       return await callback(db);
     } finally {
-      await db.exec('SET SESSION AUTHORIZATION nexacrm_app');
+      await db.exec(`SET SESSION AUTHORIZATION ${role}`);
     }
   };
 
   try {
     await createRoles(db);
-    await runAs('nexacrm_migrator', () => migrate(drizzle(db), { migrationsFolder }));
+    const migrateFrom = (folder: string) =>
+      runAs('nexacrm_migrator', () => migrate(drizzle(db), { migrationsFolder: folder }));
+    if (options.migrations === undefined) await migrateFrom(migrationsFolder);
+    else await withFirstMigrations(migrationsFolder, options.migrations, migrateFrom);
 
     const port = options.port ?? (await findFreePort());
     const server = new PGLiteSocketServer({
@@ -95,7 +104,7 @@ export async function startLocalDatabase(
     await server.start();
 
     return {
-      url: `postgresql://nexacrm_app:local@${HOST}:${port}/${DATABASE}?sslmode=disable`,
+      url: `postgresql://${role}:local@${HOST}:${port}/${DATABASE}?sslmode=disable`,
       runAs,
       close: async () => {
         await server.stop();

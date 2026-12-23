@@ -52,6 +52,13 @@ export function errorHandlerMiddleware(
   const requestId = req.id ? String(req.id) : undefined;
   const err = error instanceof AppError ? error : (fromExpressError(error) ?? error);
 
+  res.locals['errorCode'] =
+    err instanceof AppError
+      ? err.code
+      : err instanceof ZodError
+        ? 'VALIDATION_ERROR'
+        : 'INTERNAL_SERVER_ERROR';
+
   if (err instanceof ZodError) {
     const body: ErrorResponseBody = {
       error: {

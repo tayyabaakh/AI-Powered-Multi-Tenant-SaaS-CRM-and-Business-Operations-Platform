@@ -115,6 +115,7 @@ describe('Remote database guard', () => {
           NODE_ENV: nodeEnv,
           // Complete apart from the database, so that only its address can be the reason.
           CORS_ORIGIN: 'https://app.example.com',
+          TRUST_PROXY_HOPS: '1',
           JWT_ACCESS_SECRET: crypto.randomBytes(48).toString('base64url'),
           DATABASE_URL: remoteUrl(),
           DIRECT_DATABASE_URL: remoteUrl('nexacrm_migrator'),

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { before, describe, it } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { registerCleanupTest } from '../../test-support/cleanup.js';
+import { withDatabaseError } from '../../test-support/query-error.js';
 import { useTestDatabaseEnv } from '../../test-support/test-database.js';
 import type { AppDatabase } from '../client.js';
 import {
@@ -110,11 +111,13 @@ describe('Live Neon RLS Tenant Isolation (nexacrm_app)', { skip: !shouldRun }, (
 
     await assert.rejects(
       () =>
-        db.insert(customers).values({
-          id: crypto.randomUUID(),
-          organizationId: crypto.randomUUID(),
-          name: 'Should Fail Closed',
-        }),
+        withDatabaseError(
+          db.insert(customers).values({
+            id: crypto.randomUUID(),
+            organizationId: crypto.randomUUID(),
+            name: 'Should Fail Closed',
+          }),
+        ),
       /row-level security policy/i,
     );
   });
@@ -229,7 +232,7 @@ describe('Live Neon RLS Tenant Isolation (nexacrm_app)', { skip: !shouldRun }, (
           dealId: dealBId,
           assignedTo: userBId,
           type: 'call',
-          subject: 'Secret Beta Call',
+          title: 'Secret Beta Call',
         });
         await tx.insert(notes).values({
           id: noteBId,

@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { redactConnectionStrings } from './config.js';
+import { describeErrorSafely } from './config.js';
 
 export function getPostgresErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') {
@@ -24,6 +24,18 @@ export function getPostgresErrorCode(error: unknown): string | undefined {
 
 export function isUniqueViolation(error: unknown): boolean {
   return getPostgresErrorCode(error) === '23505';
+}
+
+/** True when a write broke the named foreign key, or a delete was restricted by it. */
+export function isForeignKeyViolation(error: unknown, constraint: string): boolean {
+  // PostgreSQL 18 introduced a code of its own (23001) for ON DELETE RESTRICT.
+  if (!['23503', '23001'].includes(getPostgresErrorCode(error) ?? '')) {
+    return false;
+  }
+  const { cause } = error as { cause?: unknown };
+  return [error, cause].some(
+    (item) => (item as { constraint?: unknown } | undefined)?.constraint === constraint,
+  );
 }
 
 export interface LogSafeError {
@@ -67,8 +79,7 @@ export function toLogSafeError(error: unknown): LogSafeError {
 
   const code = getPostgresErrorCode(error);
   return {
-    name: error.name,
-    message: redactConnectionStrings(error.message),
+    ...describeErrorSafely(error),
     ...(code ? { code } : {}),
     ...stack,
   };

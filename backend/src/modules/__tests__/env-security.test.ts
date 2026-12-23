@@ -78,6 +78,7 @@ describe('Environment validation', () => {
         NODE_ENV,
         DATABASE_URL: UNREACHABLE_APP_URL,
         JWT_ACCESS_SECRET: crypto.randomBytes(48).toString('hex'),
+        TRUST_PROXY_HOPS: '1',
         CORS_ORIGIN,
       });
 
@@ -117,6 +118,7 @@ describe('Environment validation', () => {
         const env: NodeJS.ProcessEnv = {
           ...process.env,
           NODE_ENV: 'production',
+          TRUST_PROXY_HOPS: '1',
           DATABASE_URL: UNREACHABLE_APP_URL,
           JWT_ACCESS_SECRET: crypto.randomBytes(48).toString('hex'),
         };
@@ -134,6 +136,23 @@ describe('Environment validation', () => {
       const accepted = start('https://app.example.com');
       assert.equal(accepted.status, 0, accepted.stderr);
     });
+  });
+
+  it('needs the number of proxies in production, where a wrong one is hard to notice', () => {
+    const parse = (NODE_ENV: string, TRUST_PROXY_HOPS?: string) =>
+      envSchema.safeParse({
+        NODE_ENV,
+        DATABASE_URL: UNREACHABLE_APP_URL,
+        JWT_ACCESS_SECRET: crypto.randomBytes(48).toString('hex'),
+        CORS_ORIGIN: 'https://app.example.com',
+        TRUST_PROXY_HOPS,
+      });
+    const missing = parse('production');
+    assert.deepEqual(Object.keys(missing.error?.flatten().fieldErrors ?? {}), ['TRUST_PROXY_HOPS']);
+    assert.equal(parse('production', '0').data?.TRUST_PROXY_HOPS, 0);
+    assert.equal(parse('production', '3').data?.TRUST_PROXY_HOPS, 3);
+    assert.equal(parse('production', 'true').success, false);
+    assert.equal(parse('development').data?.TRUST_PROXY_HOPS, 0);
   });
 
   it('always uses a secure, prefixed refresh cookie in production', async () => {

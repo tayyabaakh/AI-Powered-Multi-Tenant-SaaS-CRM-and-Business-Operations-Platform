@@ -7,8 +7,15 @@ import { parse } from 'dotenv';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import {
+  ACTIVITY_PRIORITIES,
+  ACTIVITY_STATUSES,
+  ACTIVITY_TYPES,
+} from '../../common/activity-options.js';
+import { DEAL_STAGES } from '../../common/deal-pipeline.js';
 import { registerCleanupTest } from '../../test-support/cleanup.js';
 import { startTestServer, type TestServer } from '../../test-support/http-server.js';
+import { withDatabaseError } from '../../test-support/query-error.js';
 import { TEST_JWT_CONFIG, applyOfflineTestEnv } from '../../test-support/offline-env.js';
 import {
   openRollbackOnlyDb,
@@ -35,15 +42,16 @@ import {
  * anything behind. All writes happen in one transaction that can only be rolled back, and
  * every row touched is created by this run. The pooling checks write nothing.
  *
- * Runs only with LIVE_DB_STAGE=after-0005. The API needs migration 0004 to sign anyone
- * in, so there is nothing to validate before it; use db-review/phase4-preflight.sql for that.
+ * Runs only with LIVE_DB_STAGE=after-0008. The API needs migrations 0004 (signing in), 0006
+ * (customers) and 0007 (deals), so there is nothing to validate before them; use
+ * db-review/phase4-preflight.sql for that.
  *
  * A remote database also needs ALLOW_REMOTE_DATABASE=true. `npm test` runs this suite against
  * the local database (see local-postgres.test.ts).
  */
 const stage = process.env['LIVE_DB_STAGE'];
-if (stage !== undefined && stage !== 'after-0005') {
-  throw new Error('LIVE_DB_STAGE must be after-0005');
+if (stage !== undefined && stage !== 'after-0008') {
+  throw new Error('LIVE_DB_STAGE must be after-0008');
 }
 
 const {
@@ -54,6 +62,7 @@ const {
   customers,
   contacts,
   deals,
+  dealStageChanges,
   activities,
   notes,
 } = schema;
@@ -252,6 +261,66 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
     assert.deepEqual(rows, [{ enabled: 'O', definer: true, callable: false }]);
   });
 
+  it('accepts only members of the same organization as the assignee of a customer (0006)', async () => {
+    const { rows } = await db.execute(sql`
+      SELECT pg_get_constraintdef(c.oid) AS definition
+        FROM pg_catalog.pg_constraint c
+       WHERE c.conrelid = 'public.customers'::regclass
+         AND c.conname = 'customers_org_assignee_fk'`);
+    assert.match(
+      String(rows[0]?.['definition']),
+      /^FOREIGN KEY \(organization_id, assigned_to\) REFERENCES .*\(organization_id, user_id\)/,
+    );
+  });
+
+  it('has the pipeline stages, and an append-only history of them (0007)', async () => {
+    const { rows } = await db.execute(sql`
+      SELECT enum_range(NULL::deal_stage)::text AS stages,
+             has_table_privilege('deal_stage_changes', 'SELECT') AS can_read,
+             has_table_privilege('deal_stage_changes', 'INSERT') AS can_add,
+             has_table_privilege('deal_stage_changes', 'UPDATE') AS can_change,
+             has_table_privilege('deal_stage_changes', 'DELETE') AS can_delete,
+             (SELECT relrowsecurity AND relforcerowsecurity FROM pg_catalog.pg_class
+               WHERE oid = 'public.deal_stage_changes'::regclass) AS rls,
+             (SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint
+               WHERE conname = 'deals_org_customer_contact_fk') AS contact_key`);
+    const { contact_key: contactKey, ...rest } = rows[0] ?? {};
+    assert.deepEqual(rest, {
+      stages: `{${DEAL_STAGES.join(',')}}`,
+      can_read: true,
+      can_add: true,
+      can_change: false,
+      can_delete: false,
+      rls: true,
+    });
+    assert.match(String(contactKey), /ON DELETE SET NULL \(contact_id\)$/);
+  });
+
+  it('ties activities and notes to one customer, and stamps their changes (0008)', async () => {
+    const { rows } = await db.execute(sql`
+      SELECT enum_range(NULL::activity_type)::text AS types,
+             enum_range(NULL::activity_status)::text AS statuses,
+             enum_range(NULL::activity_priority)::text AS priorities,
+             (SELECT count(*)::int FROM pg_catalog.pg_trigger
+               WHERE tgname = 'activities_set_updated_at_trg' AND tgenabled = 'O') AS triggers,
+             (SELECT array_agg(pg_get_constraintdef(oid) ORDER BY conname)
+                FROM pg_catalog.pg_constraint
+               WHERE conname IN ('activities_org_customer_contact_fk',
+                                 'activities_org_customer_deal_fk',
+                                 'notes_org_customer_deal_fk')) AS keys`);
+    const { keys, ...rest } = rows[0] ?? {};
+    assert.deepEqual(rest, {
+      types: `{${ACTIVITY_TYPES.join(',')}}`,
+      statuses: `{${ACTIVITY_STATUSES.join(',')}}`,
+      priorities: `{${ACTIVITY_PRIORITIES.join(',')}}`,
+      triggers: 1,
+    });
+    const [contactKey, ...dealKeys] = keys as string[];
+    assert.match(String(contactKey), /ON DELETE SET NULL \(contact_id\)$/);
+    assert.equal(dealKeys.length, 2);
+    for (const key of dealKeys) assert.match(key, /ON UPDATE CASCADE ON DELETE CASCADE$/);
+  });
+
   it('updates the own profile and requires the password to change the email', async () => {
     const me = '/api/v1/users/me';
     const renamed = await patch(me, { name: 'Alice Renamed' }, userA.token);
@@ -342,7 +411,7 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
         [customers, { id: customerId, organizationId: orgId, name: 'Customer' }],
         [contacts, { ...base, id: contactId, firstName: 'First', lastName: 'Last' }],
         [deals, { ...base, id: dealId, title: 'Deal', assignedTo: userId }],
-        [activities, { ...base, id: activityId, dealId, type: 'call', subject: 'Call' }],
+        [activities, { ...base, id: activityId, dealId, type: 'call', title: 'Call' }],
         [notes, { ...base, id: noteId, dealId, createdBy: userId, content: 'Note' }],
       ] as unknown as Array<[typeof customers, typeof customers.$inferInsert & { id: string }]>;
     };
@@ -479,6 +548,7 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
         customers,
         contacts,
         deals,
+        dealStageChanges,
         activities,
         notes,
       ]) {
@@ -487,8 +557,10 @@ describe(`Live validation without persistent writes (${stage})`, { skip: !stage 
       }
     });
     await assert.rejects(
-      db.transaction((tx) =>
-        tx.insert(customers).values({ organizationId: orgA.id, name: 'No context' }),
+      withDatabaseError(
+        db.transaction((tx) =>
+          tx.insert(customers).values({ organizationId: orgA.id, name: 'No context' }),
+        ),
       ),
       RLS_VIOLATION,
     );

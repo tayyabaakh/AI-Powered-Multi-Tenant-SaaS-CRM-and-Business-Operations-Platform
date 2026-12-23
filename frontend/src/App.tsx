@@ -1,83 +1,65 @@
-import { env } from './lib/env';
+import { Navigate, Route, Routes } from 'react-router';
+import { ErrorBoundary } from './app/ErrorBoundary';
+import { HomeRedirect } from './app/HomeRedirect';
+import { NotFoundMessage, NotFoundPage } from './app/NotFoundPage';
+import { ProtectedRoute, PublicOnlyRoute } from './app/route-guards';
+import { AuthProvider } from './features/auth/AuthProvider';
+import { LoginPage } from './features/auth/LoginPage';
+import { RegisterPage } from './features/auth/RegisterPage';
+import { ActivitiesPage } from './features/activities/ActivitiesPage';
+import { ActivityDetailPage } from './features/activities/ActivityDetailPage';
+import { CreateActivityPage } from './features/activities/CreateActivityPage';
+import { EditActivityPage } from './features/activities/EditActivityPage';
+import { CreateCustomerPage } from './features/customers/CreateCustomerPage';
+import { CustomerDetailPage } from './features/customers/CustomerDetailPage';
+import { CustomersPage } from './features/customers/CustomersPage';
+import { EditCustomerPage } from './features/customers/EditCustomerPage';
+import { DashboardPage } from './features/dashboard/DashboardPage';
+import { CreateDealPage } from './features/deals/CreateDealPage';
+import { DealDetailPage } from './features/deals/DealDetailPage';
+import { DealsPage } from './features/deals/DealsPage';
+import { EditDealPage } from './features/deals/EditDealPage';
+import { CreateOrganizationPage } from './features/organizations/CreateOrganizationPage';
+import { OrganizationLayout } from './features/organizations/OrganizationLayout';
+import { OrganizationOverviewPage } from './features/organizations/OrganizationOverviewPage';
+import { OrganizationsPage } from './features/organizations/OrganizationsPage';
+import type { AuthClient } from './lib/auth-client';
 
-const SERVICES = [
-  {
-    name: 'Frontend',
-    stack: 'React · TypeScript · Vite · Tailwind CSS',
-    endpoint: 'http://localhost:5173',
-    status: 'Phase 1 Ready',
-  },
-  {
-    name: 'Backend API',
-    stack: 'Node.js · Express · TypeScript · Drizzle ORM',
-    endpoint: 'http://localhost:4000/health',
-    status: 'Scaffolded',
-  },
-  {
-    name: 'AI Service',
-    stack: 'Python · FastAPI · Pydantic',
-    endpoint: 'http://127.0.0.1:8000/health',
-    status: 'Scaffolded',
-  },
-] as const;
-
-export function App() {
+export function App({ client }: { client: AuthClient }) {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500 font-semibold text-white">
-              N
-            </div>
-            <div>
-              <p className="text-base font-semibold tracking-tight">NexaCRM</p>
-              <p className="text-xs text-slate-400">Multi-Tenant SaaS Platform</p>
-            </div>
-          </div>
-          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-            Phase 1 — Foundation
-          </span>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl px-6 py-16">
-        <div className="max-w-2xl">
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-            Workspace foundation is up and running.
-          </h1>
-          <p className="mt-4 text-base leading-relaxed text-slate-400">
-            This placeholder verifies the React, TypeScript, Vite, and Tailwind CSS setup for
-            NexaCRM. CRM modules, authentication, database schemas, and AI workflows will be added
-            incrementally starting in Phase 2.
-          </p>
-        </div>
-
-        <section className="mt-12 grid gap-4 sm:grid-cols-3">
-          {SERVICES.map((service) => (
-            <div
-              key={service.name}
-              className="rounded-xl border border-slate-800 bg-slate-900/60 p-5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-100">{service.name}</h2>
-                <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
-                  {service.status}
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-400">{service.stack}</p>
-              <p className="mt-4 truncate font-mono text-xs text-indigo-300">{service.endpoint}</p>
-            </div>
-          ))}
-        </section>
-
-        <footer className="mt-12 rounded-xl border border-slate-800 bg-slate-900/40 px-5 py-4 text-xs text-slate-400">
-          Configured API base URL:{' '}
-          <code className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-slate-200">
-            {env.apiBaseUrl}
-          </code>
-        </footer>
-      </main>
-    </div>
+    <ErrorBoundary>
+      <AuthProvider client={client}>
+        <Routes>
+          <Route element={<PublicOnlyRoute />}>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+          </Route>
+          <Route element={<ProtectedRoute />}>
+            <Route path="/" element={<HomeRedirect />} />
+            <Route path="/organizations" element={<OrganizationsPage />} />
+            <Route path="/organizations/new" element={<CreateOrganizationPage />} />
+            <Route path="/o/:slug" element={<OrganizationLayout />}>
+              <Route index element={<Navigate to="dashboard" replace />} />
+              <Route path="dashboard" element={<DashboardPage />} />
+              <Route path="overview" element={<OrganizationOverviewPage />} />
+              <Route path="customers" element={<CustomersPage />} />
+              <Route path="customers/new" element={<CreateCustomerPage />} />
+              <Route path="customers/:customerId" element={<CustomerDetailPage />} />
+              <Route path="customers/:customerId/edit" element={<EditCustomerPage />} />
+              <Route path="deals" element={<DealsPage />} />
+              <Route path="deals/new" element={<CreateDealPage />} />
+              <Route path="deals/:dealId" element={<DealDetailPage />} />
+              <Route path="deals/:dealId/edit" element={<EditDealPage />} />
+              <Route path="activities" element={<ActivitiesPage />} />
+              <Route path="activities/new" element={<CreateActivityPage />} />
+              <Route path="activities/:activityId" element={<ActivityDetailPage />} />
+              <Route path="activities/:activityId/edit" element={<EditActivityPage />} />
+              <Route path="*" element={<NotFoundMessage />} />
+            </Route>
+          </Route>
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

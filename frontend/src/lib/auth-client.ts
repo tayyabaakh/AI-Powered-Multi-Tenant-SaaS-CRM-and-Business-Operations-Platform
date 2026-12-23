@@ -29,6 +29,11 @@ export interface RequestOptions {
   body?: unknown;
   /** `organization` uses the organization chosen with `selectOrganization`. */
   scope?: 'identity' | 'organization';
+  /**
+   * The organization the page is showing. With `scope: 'organization'`, the request is not sent
+   * and fails with `ORGANIZATION_CHANGED` if another one is active by then.
+   */
+  organizationId?: string;
 }
 
 export interface AuthClientOptions {
@@ -66,6 +71,13 @@ interface SessionResponse {
   expiresIn: number;
 }
 
+interface ActiveOrganization {
+  id: string;
+  token: Token | null;
+  /** Shared by all requests that need a new token at the same time. */
+  renewing: Promise<string> | null;
+}
+
 interface SelectionResponse {
   orgAccessToken: string;
   expiresIn: number;
@@ -99,7 +111,7 @@ export function createAuthClient(options: AuthClientOptions) {
   let state: AuthState = { status: 'unknown', user: null };
   const listeners = new Set<() => void>();
   let accessToken: Token | null = null;
-  let organization: { id: string; token: Token | null } | null = null;
+  let organization: ActiveOrganization | null = null;
   let refreshing: Promise<void> | null = null;
   let selecting: { id: string; result: Promise<SelectionResponse> } | null = null;
   // Increases whenever someone signs in or out, or the user changes. Requests and refreshes
@@ -280,7 +292,7 @@ export function createAuthClient(options: AuthClientOptions) {
           // Ignored if the user signed out or chose another organization in the meantime.
           if (session === startedIn && selecting?.result === result) {
             const token = toToken(response.orgAccessToken, response.expiresIn);
-            organization = { id: organizationId, token };
+            organization = { id: organizationId, token, renewing: null };
           }
           return response;
         })
@@ -292,24 +304,59 @@ export function createAuthClient(options: AuthClientOptions) {
     return selecting?.result as Promise<T>;
   }
 
+  /** Replaces the token only. It never changes which organization is active. */
+  function renewOrganizationToken(
+    startedIn: number,
+    selected: ActiveOrganization,
+  ): Promise<string> {
+    selected.renewing ??= callWithIdentity<SelectionResponse>(startedIn, '/organizations/select', {
+      method: 'POST',
+      body: { organizationId: selected.id },
+    })
+      .then((response) => {
+        selected.token = toToken(response.orgAccessToken, response.expiresIn);
+        return response.orgAccessToken;
+      })
+      .finally(() => {
+        selected.renewing = null;
+      });
+    return selected.renewing;
+  }
+
   async function callWithOrganization<T>(path: string, init: RequestOptions): Promise<T> {
     const selected = organization;
     if (!selected) {
       throw new ApiError(403, 'ORG_CONTEXT_REQUIRED', 'Choose an organization first.');
     }
     const startedIn = session;
+    const expected = init.organizationId ?? selected.id;
     // Always for the session and organization that were active when the request was made.
-    const renew = async (): Promise<string> => {
+    const assertSameOrganization = (): void => {
       assertSameSession(startedIn);
-      return (await selectOrganization(selected.id)).orgAccessToken;
+      if (organization?.id !== expected) {
+        throw new ApiError(
+          409,
+          'ORGANIZATION_CHANGED',
+          'Another organization is active now, so this request was not sent.',
+        );
+      }
     };
-    const token = isFresh(selected.token) ? selected.token.value : await renew();
+    const sendWith = async (token: string): Promise<T> => {
+      assertSameOrganization();
+      return callWith<T>(startedIn, token, path, init);
+    };
+    assertSameOrganization();
+    const token = isFresh(selected.token)
+      ? selected.token.value
+      : await renewOrganizationToken(startedIn, selected);
     try {
-      return await callWith<T>(startedIn, token, path, init);
+      return await sendWith(token);
     } catch (error) {
       if (!isRejectedToken(error)) throw error;
+      assertSameOrganization();
+      // Another request may already have replaced the rejected token.
       if (selected.token?.value === token) selected.token = null;
-      return callWith<T>(startedIn, await renew(), path, init);
+      return sendWith(selected.token?.value ?? (await renewOrganizationToken(startedIn, selected)));
     }
   }
 

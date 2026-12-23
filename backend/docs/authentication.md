@@ -43,6 +43,8 @@ Change `users.status` in the database. A trigger (migration `0005`) revokes all 
 
 ## Requirements for hosting
 
+The settings for Vercel and Render are in [Deployment](../../docs/deployment.md).
+
 - The frontend and the API must share a site, for example `app.example.com` and `api.example.com`. On unrelated domains the browser will not send the `SameSite=Strict` cookie.
 - `NODE_ENV=production` must be set by the host, not in `.env`. It turns on the `__Host-nexacrm_refresh` cookie, which browsers accept only over HTTPS and only from the API's own host, so other subdomains can neither read nor plant it. A proxy must not add a `Domain` or change the path.
 - `CORS_ORIGIN` must list exact `https` origins. In production the API does not start when it is missing, invalid, or contains localhost.
@@ -50,9 +52,13 @@ Change `users.status` in the database. A trigger (migration `0005`) revokes all 
 
 ## Frontend
 
-All requests go through `auth` from `frontend/src/lib/auth.ts`. Call `auth.restore()` once after a page load.
+All requests go through `auth` from `frontend/src/lib/auth.ts`. `AuthProvider` calls `auth.restore()` once after a page load, and shows the app only when the answer is known.
 
-A request belongs to the user who was signed in when it was made. If another tab signs in as someone else before it is sent, it fails with `SESSION_CHANGED` and is not repeated for the new user. Show the new account, and let the user decide whether to try again.
+A request belongs to the user who was signed in when it was made. If another tab signs in as someone else before it is sent, it fails with `SESSION_CHANGED` and is not repeated for the new user. The app shows the new account, discards everything loaded for the previous user, and lets the user decide whether to try again.
+
+The open organization is part of the address (`/o/<slug>/…`), so each tab has its own and a reload keeps it. The address only says what to look for: the app finds the slug among the user's own organizations and shows nothing until `POST /organizations/select` has confirmed the membership. Pass the `organizationId` of the page with every organization request. If another organization is active by then, the request is not sent and fails with `ORGANIZATION_CHANGED`.
+
+Route guards and hidden buttons are for convenience. Only the API decides what is allowed.
 
 Never copy tokens to `localStorage`, `sessionStorage`, URLs or logs.
 

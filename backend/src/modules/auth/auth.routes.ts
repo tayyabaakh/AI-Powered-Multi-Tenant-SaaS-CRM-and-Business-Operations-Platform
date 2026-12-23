@@ -12,12 +12,6 @@ import { loginSchema, registerSchema } from './auth.schema.js';
 
 export const authRouter = Router();
 
-// Every response here carries tokens or ends a session.
-authRouter.use((_req, res, next) => {
-  res.setHeader('Cache-Control', 'no-store');
-  next();
-});
-
 authRouter.post(
   '/register',
   rejectUntrustedOrigin,

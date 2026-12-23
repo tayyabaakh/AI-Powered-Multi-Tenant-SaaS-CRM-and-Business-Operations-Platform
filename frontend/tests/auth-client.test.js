@@ -238,6 +238,73 @@ describe('Auth client', () => {
     assert.match(token, /^org-b-/);
   });
 
+  describe('when the organization changes', () => {
+    /** Holds back the answer to the next selection of an organization. */
+    const holdSelection = () => {
+      let release;
+      let arrive;
+      const released = new Promise((resolve) => (release = resolve));
+      const arrived = new Promise((resolve) => (arrive = resolve));
+      const { fetch } = server;
+      server.fetch = async (url, init) => {
+        if (!url.endsWith('/organizations/select')) return fetch(url, init);
+        server.fetch = fetch;
+        const response = await fetch(url, init);
+        arrive();
+        await released;
+        return response;
+      };
+      return { arrived, release };
+    };
+    const changed = { status: 409, code: 'ORGANIZATION_CHANGED' };
+    const start = async () => {
+      const client = createClient({ fetch: (...args) => server.fetch(...args) });
+      await client.restore();
+      await client.selectOrganization('a');
+      return client;
+    };
+    const inOrganization = { scope: 'organization' };
+
+    it('refuses a request of a page that shows another organization', async () => {
+      const client = await start();
+      await client.request('/echo', { ...inOrganization, organizationId: 'a' });
+      await client.selectOrganization('b');
+      await assert.rejects(
+        client.request('/echo', { ...inOrganization, organizationId: 'a' }),
+        changed,
+      );
+      assert.equal(server.count('/echo'), 1);
+    });
+
+    it('never makes the earlier organization active again by renewing its token', async () => {
+      const client = await start();
+      server.valid.delete('org-a-2');
+      const renewal = holdSelection();
+      const waiting = client.request('/echo', { ...inOrganization, method: 'DELETE' });
+      await renewal.arrived;
+      await client.selectOrganization('b');
+      renewal.release();
+      await assert.rejects(waiting, changed);
+      assert.equal(server.count('/echo'), 1, 'only the attempt before the switch');
+      const { token } = await client.request('/echo', { ...inOrganization, organizationId: 'b' });
+      assert.match(token, /^org-b-/);
+    });
+
+    it('keeps a switch that is still under way while a token is renewed', async () => {
+      const client = await start();
+      server.valid.delete('org-a-2');
+      const switching = holdSelection();
+      const selected = client.selectOrganization('b');
+      await switching.arrived;
+      const { token: old } = await client.request('/echo', inOrganization);
+      assert.match(old, /^org-a-/);
+      switching.release();
+      await selected;
+      const { token } = await client.request('/echo', inOrganization);
+      assert.match(token, /^org-b-/);
+    });
+  });
+
   describe('when the signed-in user changes', () => {
     const OTHER = { ...USER, id: 'user-2' };
     const input = { email: USER.email, password: 'x' };

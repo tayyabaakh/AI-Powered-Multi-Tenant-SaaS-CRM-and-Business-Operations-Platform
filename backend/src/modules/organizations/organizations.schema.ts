@@ -1,14 +1,11 @@
 import { z } from 'zod';
+import { nameText } from '../../common/validation.js';
 
 const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const createOrganizationSchema = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(2, 'Organization name must be at least 2 characters')
-      .max(160, 'Organization name must be at most 160 characters'),
+    name: nameText('Organization name'),
     slug: z
       .string()
       .trim()
@@ -27,12 +24,7 @@ export const selectOrganizationSchema = z
 
 export const updateOrganizationSchema = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(2, 'Organization name must be at least 2 characters')
-      .max(160, 'Organization name must be at most 160 characters')
-      .optional(),
+    name: nameText('Organization name').optional(),
     slug: z
       .string()
       .trim()

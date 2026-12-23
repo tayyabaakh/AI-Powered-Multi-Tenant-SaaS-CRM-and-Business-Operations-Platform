@@ -23,6 +23,7 @@ before(async () => {
   local = await startLocalDatabase();
   applyOfflineTestEnv({
     NODE_ENV: 'production',
+    TRUST_PROXY_HOPS: '1',
     DATABASE_URL: local.url,
     CORS_ORIGIN: ORIGIN,
     JWT_ACCESS_SECRET: crypto.randomBytes(48).toString('hex'),

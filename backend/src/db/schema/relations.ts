@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { activities, contacts, customers, deals, notes } from './crm.js';
+import { activities, contacts, customers, deals, dealStageChanges, notes } from './crm.js';
 import { organizationMembers, organizations } from './organizations.js';
 import { refreshSessions } from './sessions.js';
 import { users } from './users.js';
@@ -20,6 +20,7 @@ export const refreshSessionsRelations = relations(refreshSessions, ({ one }) => 
 export const usersRelations = relations(users, ({ many }) => ({
   refreshSessions: many(refreshSessions),
   memberships: many(organizationMembers),
+  assignedCustomers: many(customers),
   assignedDeals: many(deals),
   assignedActivities: many(activities),
   authoredNotes: many(notes),
@@ -40,6 +41,10 @@ export const customersRelations = relations(customers, ({ one, many }) => ({
   organization: one(organizations, {
     fields: [customers.organizationId],
     references: [organizations.id],
+  }),
+  assignee: one(users, {
+    fields: [customers.assignedTo],
+    references: [users.id],
   }),
   contacts: many(contacts),
   deals: many(deals),
@@ -67,12 +72,24 @@ export const dealsRelations = relations(deals, ({ one, many }) => ({
     fields: [deals.customerId],
     references: [customers.id],
   }),
+  contact: one(contacts, {
+    fields: [deals.contactId],
+    references: [contacts.id],
+  }),
   assignee: one(users, {
     fields: [deals.assignedTo],
     references: [users.id],
   }),
+  stageChanges: many(dealStageChanges),
   activities: many(activities),
   notes: many(notes),
+}));
+
+export const dealStageChangesRelations = relations(dealStageChanges, ({ one }) => ({
+  deal: one(deals, {
+    fields: [dealStageChanges.dealId],
+    references: [deals.id],
+  }),
 }));
 
 export const activitiesRelations = relations(activities, ({ one }) => ({
@@ -83,6 +100,10 @@ export const activitiesRelations = relations(activities, ({ one }) => ({
   customer: one(customers, {
     fields: [activities.customerId],
     references: [customers.id],
+  }),
+  contact: one(contacts, {
+    fields: [activities.contactId],
+    references: [contacts.id],
   }),
   deal: one(deals, {
     fields: [activities.dealId],

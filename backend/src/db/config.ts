@@ -11,6 +11,9 @@ import { parse } from 'dotenv';
  */
 export const STATEMENT_TIMEOUT_MS = 10_000;
 
+/** Ends a transaction, and its locks, if the API stops talking in the middle of it. */
+export const IDLE_TRANSACTION_TIMEOUT_MS = 15_000;
+
 /**
  * Client-side backstop for queries outside those helpers and for unresponsive connections.
  * Longer than the server limit so that PostgreSQL normally cancels the statement first.
@@ -53,6 +56,23 @@ export function redactConnectionStrings(message: string): string {
 }
 
 /**
+ * The name and message of an error, without values. Drizzle puts the SQL and all parameters of a
+ * failed query, such as emails and password hashes, into its message, so only the cause is kept.
+ */
+export function describeErrorSafely(error: Error): { name: string; message: string } {
+  if (!('query' in error && 'params' in error)) {
+    return { name: error.name, message: redactConnectionStrings(error.message) };
+  }
+  const { cause } = error;
+  // The messages of PostgreSQL itself, which have a severity, can contain values as well.
+  const reason = cause instanceof Error && !('severity' in cause) ? `: ${cause.message}` : '';
+  return {
+    name: 'DrizzleQueryError',
+    message: redactConnectionStrings(`A database query failed${reason}`),
+  };
+}
+
+/**
  * Extracts only safe, non-secret metadata from a PostgreSQL error.
  */
 export function sanitizeDbError(error: unknown): {
@@ -66,11 +86,7 @@ export function sanitizeDbError(error: unknown): {
         ? (error as { code: string }).code
         : undefined;
 
-    return {
-      name: error.name,
-      ...(code ? { code } : {}),
-      message: redactConnectionStrings(error.message),
-    };
+    return { ...describeErrorSafely(error), ...(code ? { code } : {}) };
   }
 
   return {
@@ -181,6 +197,12 @@ export function validateDatabaseUrl(
     warnings,
     target,
   };
+}
+
+/** One stolen runtime URL would then also open the role that owns the tables. */
+export function usesSamePassword(firstUrl: string, secondUrl: string): boolean {
+  const { password } = new URL(firstUrl);
+  return password !== '' && password === new URL(secondUrl).password;
 }
 
 /**

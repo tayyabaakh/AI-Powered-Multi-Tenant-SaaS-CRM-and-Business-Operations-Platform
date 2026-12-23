@@ -1,21 +1,30 @@
-import { sql } from 'drizzle-orm';
+import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { z } from 'zod';
 import type { AppDatabase } from './client.js';
-import { STATEMENT_TIMEOUT_MS } from './config.js';
+import { IDLE_TRANSACTION_TIMEOUT_MS, STATEMENT_TIMEOUT_MS } from './config.js';
 import * as schema from './schema/index.js';
 
 export type TenantTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
 
 const uuidSchema = z.string().uuid('Identifier must be a valid UUID');
 
+/** For this transaction only, like the identity. */
+const TIMEOUTS = sql`set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true), set_config('idle_in_transaction_session_timeout', ${String(IDLE_TRANSACTION_TIMEOUT_MS)}, true)`;
+
+const unwrapQueryError = (error: unknown): unknown =>
+  error instanceof DrizzleQueryError && error.cause ? error.cause : error;
+
 /**
  * Runs a transaction on a pooled connection that is always returned to the pool or destroyed.
  *
- * Drizzle 0.39's own pooled transaction never releases the connection when `BEGIN` fails, and
- * returns it for reuse when `ROLLBACK` fails, possibly with tenant context still set. Here the
- * connection is reused only after a confirmed COMMIT or ROLLBACK.
+ * Drizzle's own pooled transaction (still in 0.45) never releases the connection when `BEGIN`
+ * fails, and returns it for reuse when `ROLLBACK` fails, possibly with tenant context still set.
+ * Here the connection is reused only after a confirmed COMMIT or ROLLBACK.
+ *
+ * It fails with the error of PostgreSQL or the driver. The one that Drizzle wraps around it
+ * carries the values of the query, such as emails, and must not travel any further.
  */
 async function runInTransaction<T>(
   db: AppDatabase,
@@ -23,7 +32,9 @@ async function runInTransaction<T>(
 ): Promise<T> {
   const pool = (db as AppDatabase & { $client?: unknown }).$client;
   if (!(pool instanceof pg.Pool)) {
-    return db.transaction(callback);
+    return db.transaction(callback).catch((error: unknown) => {
+      throw unwrapQueryError(error);
+    });
   }
 
   const client = await pool.connect();
@@ -42,7 +53,7 @@ async function runInTransaction<T>(
     // Drizzle rethrows the callback's own error only after ROLLBACK succeeded.
     const rolledBack = callbackFailure !== undefined && callbackFailure.error === error;
     client.release(!rolledBack);
-    throw callbackFailure ? callbackFailure.error : error;
+    throw unwrapQueryError(callbackFailure ? callbackFailure.error : error);
   }
 
   client.release();
@@ -74,7 +85,7 @@ export async function withTenantTransaction<T>(
 
   return runInTransaction(targetDb, async (tx) => {
     await tx.execute(
-      sql`SELECT set_config('app.current_org_id', ${validOrgId}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+      sql`SELECT set_config('app.current_org_id', ${validOrgId}, true), ${TIMEOUTS}`,
     );
     return callback(tx);
   });
@@ -102,7 +113,7 @@ export async function withUserTransaction<T>(
 
   return runInTransaction(targetDb, async (tx) => {
     await tx.execute(
-      sql`SELECT set_config('app.current_user_id', ${validUserId}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+      sql`SELECT set_config('app.current_user_id', ${validUserId}, true), ${TIMEOUTS}`,
     );
     return callback(tx);
   });
@@ -133,7 +144,7 @@ export async function withRefreshTokenTransaction<T>(
 
   return runInTransaction(targetDb, async (tx) => {
     await tx.execute(
-      sql`SELECT set_config('app.current_user_id', '', true), set_config('app.current_org_id', '', true), set_config('app.refresh_token_hash', ${tokenHash}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+      sql`SELECT set_config('app.current_user_id', '', true), set_config('app.current_org_id', '', true), set_config('app.refresh_token_hash', ${tokenHash}, true), ${TIMEOUTS}`,
     );
     return callback(tx);
   });
@@ -161,7 +172,7 @@ export async function withMembershipTransaction<T>(
 
   return runInTransaction(targetDb, async (tx) => {
     await tx.execute(
-      sql`SELECT set_config('app.current_user_id', ${parsedUserId.data}, true), set_config('app.current_org_id', ${parsedOrgId.data}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+      sql`SELECT set_config('app.current_user_id', ${parsedUserId.data}, true), set_config('app.current_org_id', ${parsedOrgId.data}, true), ${TIMEOUTS}`,
     );
     return callback(tx);
   });

@@ -29,6 +29,8 @@ export function applyOfflineTestEnv(overrides: Record<string, string> = {}): voi
     JWT_ACCESS_TTL_SECONDS: String(TEST_JWT_CONFIG.accessTtlSeconds),
     JWT_ORG_TOKEN_TTL_SECONDS: String(TEST_JWT_CONFIG.orgTokenTtlSeconds),
     AUTH_RATE_LIMIT_MAX: '500',
+    // Tests send far more requests per minute than people do. operations.test.ts checks the limit.
+    API_RATE_LIMIT_MAX: '100000',
     ...overrides,
   });
 }

@@ -41,7 +41,7 @@ export const organizations = pgTable(
 /**
  * Maps users to organizations with an RBAC role.
  * The unique constraint `(organization_id, user_id)` also acts as the composite FK target
- * for `deals.assigned_to`, `activities.assigned_to`, and `notes.created_by`, guaranteeing
+ * for `customers.assigned_to`, `deals.assigned_to`, `activities.assigned_to`, and `notes.created_by`, guaranteeing
  * only members of the same organization can be referenced.
  */
 export const organizationMembers = pgTable(
