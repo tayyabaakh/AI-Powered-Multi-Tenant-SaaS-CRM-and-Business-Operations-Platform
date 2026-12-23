@@ -1,14 +1,10 @@
 import { z } from 'zod';
+import { nameText } from '../../common/validation.js';
 import { emailSchema } from '../auth/auth.schema.js';
 
 export const updateProfileSchema = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(2, 'Name must be at least 2 characters')
-      .max(160, 'Name must be at most 160 characters')
-      .optional(),
+    name: nameText('Name').optional(),
     email: emailSchema.optional(),
     currentPassword: z.string().min(1, 'Current password is required').max(128).optional(),
   })

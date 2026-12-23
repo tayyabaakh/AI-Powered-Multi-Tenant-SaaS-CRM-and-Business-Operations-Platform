@@ -1,7 +1,12 @@
 import 'dotenv/config';
 import { env } from '../config/env.js';
 import { closePool, getPool } from './client.js';
-import { assertDatabaseAccessAllowed, sanitizeDbError, validateDatabaseUrl } from './config.js';
+import {
+  assertDatabaseAccessAllowed,
+  sanitizeDbError,
+  usesSamePassword,
+  validateDatabaseUrl,
+} from './config.js';
 
 interface RolePrivilegeRow {
   current_user: string;
@@ -52,6 +57,14 @@ async function runDatabaseCheck(): Promise<void> {
   for (const error of directValidation.errors) {
     console.error(`[fail] ${error}`);
     hasFailure = true;
+  }
+
+  const directUrl = process.env['DIRECT_DATABASE_URL'];
+  if (runtimeValidation.target && directValidation.target && directUrl) {
+    if (!runtimeValidation.target.isLocal && usesSamePassword(env.DATABASE_URL, directUrl)) {
+      console.error('[fail] nexacrm_app and nexacrm_migrator must not have the same password');
+      hasFailure = true;
+    }
   }
 
   try {

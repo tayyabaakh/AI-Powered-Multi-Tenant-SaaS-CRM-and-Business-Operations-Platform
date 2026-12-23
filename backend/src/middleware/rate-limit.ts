@@ -1,17 +1,34 @@
 import type { Request, Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { env } from '../config/env.js';
 
-function handleLimitExceeded(req: Request, res: Response): void {
-  const requestId = req.id ? String(req.id) : undefined;
-  res.status(429).json({
-    error: {
-      code: 'RATE_LIMIT_EXCEEDED',
-      message: 'Too many authentication attempts. Please try again later.',
-      requestId,
-    },
-  });
-}
+const refuseWith =
+  (code: string, message: string) =>
+  (req: Request, res: Response): void => {
+    const requestId = req.id ? String(req.id) : undefined;
+    res.locals['errorCode'] = code;
+    res.status(429).json({ error: { code, message, requestId } });
+  };
+const handleLimitExceeded = refuseWith(
+  'RATE_LIMIT_EXCEEDED',
+  'Too many authentication attempts. Please try again later.',
+);
+
+/**
+ * Load limit for all API requests of one address, before any work is done for them. Counters are
+ * kept in memory, so each instance of the API counts for itself.
+ */
+export const apiRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: env.API_RATE_LIMIT_MAX,
+  // The limits below describe themselves with the same headers, and matter more.
+  standardHeaders: false,
+  legacyHeaders: false,
+  handler: refuseWith(
+    'API_RATE_LIMIT_EXCEEDED',
+    'Too many requests. Please wait a minute and try again.',
+  ),
+});
 
 /**
  * Rate limiter for authentication endpoints (`/register`, `/login`) to mitigate

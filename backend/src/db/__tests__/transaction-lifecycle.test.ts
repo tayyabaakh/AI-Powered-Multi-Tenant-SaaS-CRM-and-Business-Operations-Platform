@@ -76,13 +76,17 @@ describe('Pooled transaction lifecycle', () => {
     assert.match(statements[4] ?? '', /'app\.current_user_id', \$1, true/);
   });
 
-  it('sets a transaction-local statement timeout before any tenant query', async () => {
+  it('sets transaction-local timeouts before any tenant query', async () => {
     const { db, connections } = setup();
     await withTenantTransaction(orgId, async () => undefined, db);
     await withUserTransaction(orgId, async () => undefined, db);
     for (const index of [1, 4]) {
       assert.match(connections[0]?.statements[index] ?? '', /'statement_timeout', \$2, true/);
-      assert.deepEqual(connections[0]?.params[index], [orgId, '10000']);
+      assert.match(
+        connections[0]?.statements[index] ?? '',
+        /'idle_in_transaction_session_timeout', \$3, true/,
+      );
+      assert.deepEqual(connections[0]?.params[index], [orgId, '10000', '15000']);
     }
   });
 

@@ -21,7 +21,7 @@ import { getCurrentOrgId, withTenantTransaction } from '../tenant.js';
  */
 const { customers } = schema;
 const PASSWORD = 'Local-password-1';
-const PUBLIC_TABLES = 9;
+const PUBLIC_TABLES = 10;
 
 describe('Local PostgreSQL', () => {
   let local: LocalDatabase;
@@ -298,10 +298,10 @@ describe('Database integration suites on local PostgreSQL', { concurrency: true 
     }
   };
 
-  it('passes the live validation suite, including the 0003 to 0005 restrictions', () =>
+  it('passes the live validation suite, including the 0003 to 0008 restrictions', () =>
     runSuite('live-validation.integration.test.ts', (url) => ({
       DATABASE_URL: url,
-      LIVE_DB_STAGE: 'after-0005',
+      LIVE_DB_STAGE: 'after-0008',
     })));
 
   it('passes the RLS isolation suite', () =>

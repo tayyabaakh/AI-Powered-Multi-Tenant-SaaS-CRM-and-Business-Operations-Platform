@@ -1,4 +1,10 @@
 import { pgEnum } from 'drizzle-orm/pg-core';
+import {
+  ACTIVITY_PRIORITIES,
+  ACTIVITY_STATUSES,
+  ACTIVITY_TYPES,
+} from '../../common/activity-options.js';
+import { DEAL_STAGES } from '../../common/deal-pipeline.js';
 
 export const subscriptionPlanEnum = pgEnum('subscription_plan', [
   'free',
@@ -43,20 +49,8 @@ export const customerStatusEnum = pgEnum('customer_status', [
   'churned',
 ]);
 
-export const dealStageEnum = pgEnum('deal_stage', [
-  'qualification',
-  'discovery',
-  'proposal',
-  'negotiation',
-  'closed_won',
-  'closed_lost',
-]);
+export const dealStageEnum = pgEnum('deal_stage', DEAL_STAGES);
 
-export const activityTypeEnum = pgEnum('activity_type', [
-  'call',
-  'email',
-  'meeting',
-  'task',
-  'demo',
-  'follow_up',
-]);
+export const activityTypeEnum = pgEnum('activity_type', ACTIVITY_TYPES);
+export const activityStatusEnum = pgEnum('activity_status', ACTIVITY_STATUSES);
+export const activityPriorityEnum = pgEnum('activity_priority', ACTIVITY_PRIORITIES);

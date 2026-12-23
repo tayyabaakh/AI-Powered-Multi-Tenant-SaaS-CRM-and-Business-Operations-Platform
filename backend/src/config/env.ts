@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { isProductionRuntime, remoteDatabaseRefusal, validateDatabaseUrl } from '../db/config.js';
 
 const databaseUrlSchema = z
-  .string({ required_error: 'DATABASE_URL is required' })
+  .string('DATABASE_URL is required')
   .trim()
   .min(1, 'DATABASE_URL is required')
   .superRefine((value, ctx) => {
@@ -102,12 +102,15 @@ export const envSchema = z
       .default(30 * DAY_SECONDS),
     // Number of reverse proxies in front of the API. Too high lets clients forge their IP
     // address and bypass rate limits; too low makes all clients share one limit.
-    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    // Required in production, because both mistakes would otherwise go unnoticed.
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
     AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3_600_000).default(900_000),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(500).default(20),
     // Refresh tokens cannot be guessed, so this only limits load. People behind one office
     // address share it, and every page load refreshes once.
     REFRESH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(5000).default(300),
+    // All other requests, per address and minute. A page needs up to ten.
+    API_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100_000).default(600),
   })
   .superRefine((data, ctx) => {
     // Outside production the API must not reach a remote database by accident.
@@ -131,6 +134,14 @@ export const envSchema = z
       }
     }
 
+    if (data.NODE_ENV === 'production' && data.TRUST_PROXY_HOPS === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['TRUST_PROXY_HOPS'],
+        message: 'TRUST_PROXY_HOPS is required in production',
+      });
+    }
+
     if (data.NODE_ENV === 'production' && !data.JWT_ACCESS_SECRET) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -149,7 +160,11 @@ export const envSchema = z
       });
     }
   })
-  .transform((data) => ({ ...data, CORS_ORIGIN: data.CORS_ORIGIN ?? DEVELOPMENT_ORIGIN }));
+  .transform((data) => ({
+    ...data,
+    CORS_ORIGIN: data.CORS_ORIGIN ?? DEVELOPMENT_ORIGIN,
+    TRUST_PROXY_HOPS: data.TRUST_PROXY_HOPS ?? 0,
+  }));
 
 export type Env = z.infer<typeof envSchema>;
 

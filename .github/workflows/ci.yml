@@ -34,6 +34,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build
+      # What the API runs with. Fails for a new advisory of high severity, even without a change.
+      - run: npm audit --omit=dev --audit-level=high
 
   frontend:
     runs-on: ubuntu-latest
@@ -56,3 +59,6 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+        env:
+          VITE_API_BASE_URL: https://api.example.com/api/v1
+      - run: npm audit --omit=dev --audit-level=high

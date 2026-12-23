@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nameText } from '../../common/validation.js';
 
 export const normalizeEmail = (value: string): string => value.trim().toLowerCase();
 
@@ -21,11 +22,7 @@ export const passwordSchema = z
 
 export const registerSchema = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(2, 'Name must be at least 2 characters')
-      .max(160, 'Name must be at most 160 characters'),
+    name: nameText('Name'),
     email: emailSchema,
     password: passwordSchema,
   })

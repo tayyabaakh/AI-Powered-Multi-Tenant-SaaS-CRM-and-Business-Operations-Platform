@@ -143,13 +143,16 @@ describe('Drizzle Schema Structure & Multi-Tenant Design', () => {
   });
 });
 
-describe('Generated Migration SQL Security Audit (0000 to 0005)', () => {
+describe('Generated Migration SQL Security Audit (0000 to 0008)', () => {
   const migration0000 = readMigrationFile('0000_');
   const migration0001 = readMigrationFile('0001_');
   const migration0002 = readMigrationFile('0002_');
   const migration0003 = readMigrationFile('0003_');
   const migration0004 = readMigrationFile('0004_');
   const migration0005 = readMigrationFile('0005_');
+  const migration0006 = readMigrationFile('0006_');
+  const migration0007 = readMigrationFile('0007_');
+  const migration0008 = readMigrationFile('0008_');
   const combinedSql = [
     migration0000,
     migration0001,
@@ -157,26 +160,34 @@ describe('Generated Migration SQL Security Audit (0000 to 0005)', () => {
     migration0003,
     migration0004,
     migration0005,
+    migration0006,
+    migration0007,
+    migration0008,
   ].join('\n');
 
-  it('registers all 6 migrations in order inside meta/_journal.json', () => {
+  it('registers all 9 migrations in order inside meta/_journal.json', () => {
     const journalPath = path.join(migrationsDir, 'meta', '_journal.json');
     const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8')) as {
       entries: Array<{ idx: number; tag: string; when: number }>;
     };
-    assert.equal(journal.entries.length, 6);
+    assert.equal(journal.entries.length, 9);
     assert.equal(journal.entries[0]?.idx, 0);
     assert.equal(journal.entries[1]?.idx, 1);
     assert.equal(journal.entries[2]?.idx, 2);
     assert.equal(journal.entries[3]?.idx, 3);
     assert.equal(journal.entries[4]?.idx, 4);
     assert.equal(journal.entries[5]?.idx, 5);
+    assert.equal(journal.entries[6]?.idx, 6);
+    assert.equal(journal.entries[7]?.idx, 7);
     assert.ok(journal.entries[0]?.tag.startsWith('0000_'));
     assert.ok(journal.entries[1]?.tag.startsWith('0001_'));
     assert.ok(journal.entries[2]?.tag.startsWith('0002_'));
     assert.ok(journal.entries[3]?.tag.startsWith('0003_'));
     assert.ok(journal.entries[4]?.tag.startsWith('0004_'));
     assert.ok(journal.entries[5]?.tag.startsWith('0005_'));
+    assert.ok(journal.entries[6]?.tag.startsWith('0006_'));
+    assert.ok(journal.entries[7]?.tag.startsWith('0007_'));
+    assert.ok(journal.entries[8]?.tag.startsWith('0008_'));
     // Drizzle skips a migration that is dated before the last applied one.
     const dates = journal.entries.map((entry) => entry.when);
     assert.deepEqual(
@@ -349,6 +360,48 @@ describe('Generated Migration SQL Security Audit (0000 to 0005)', () => {
     );
     assert.doesNotMatch(migration0005, /TO "nexacrm_app"/);
     assert.doesNotMatch(migration0005, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
+  });
+
+  it('adds only a tenant-safe assignee to customers (0006)', () => {
+    assert.deepEqual(
+      migration0006.match(/^(CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE)\b.*$/gm),
+      [
+        'ALTER TABLE "customers" ADD COLUMN "assigned_to" uuid;--> statement-breakpoint',
+        'ALTER TABLE "customers" ADD CONSTRAINT "customers_org_assignee_fk" FOREIGN KEY ("organization_id","assigned_to") REFERENCES "public"."organization_members"("organization_id","user_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint',
+        'CREATE INDEX "customers_org_assigned_to_idx" ON "customers" USING btree ("organization_id","assigned_to");--> statement-breakpoint',
+      ],
+    );
+    assert.doesNotMatch(migration0006, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
+  });
+
+  it('extends deals, and adds only an append-only history with minimal grants (0007)', () => {
+    // Nothing is dropped, no row is updated, and any further grant must change this test.
+    assert.deepEqual(migration0007.match(/^(DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE)\b.*$/gm), [
+      'REVOKE ALL ON TABLE "public"."deal_stage_changes" FROM PUBLIC, "nexacrm_app";--> statement-breakpoint',
+      'GRANT SELECT, INSERT ON TABLE "public"."deal_stage_changes" TO "nexacrm_app";--> statement-breakpoint',
+    ]);
+    assert.deepEqual(migration0007.match(/^CREATE (TABLE|TYPE|FUNCTION|TRIGGER|POLICY) \S+/gm), [
+      'CREATE TABLE "deal_stage_changes"',
+      'CREATE POLICY "deal_stage_changes_select_policy"',
+      'CREATE POLICY "deal_stage_changes_insert_policy"',
+    ]);
+    assert.match(migration0007, /ALTER TABLE "deal_stage_changes" FORCE ROW LEVEL SECURITY;/);
+    assert.doesNotMatch(migration0007, /NO FORCE|DISABLE ROW LEVEL SECURITY/);
+    assert.doesNotMatch(migration0007, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
+  });
+
+  it('extends activities and notes without touching policies, grants or rows (0008)', () => {
+    assert.deepEqual(migration0008.match(/^(DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE)\b.*$/gm), [
+      'DROP TYPE "public"."activity_type_before_0008";--> statement-breakpoint',
+    ]);
+    assert.deepEqual(migration0008.match(/^CREATE (TABLE|TYPE|FUNCTION|TRIGGER|POLICY) \S+/gm), [
+      'CREATE TYPE "public"."activity_priority"',
+      'CREATE TYPE "public"."activity_status"',
+      'CREATE TYPE "public"."activity_type"',
+      'CREATE TRIGGER "activities_set_updated_at_trg"',
+    ]);
+    assert.doesNotMatch(migration0008, /NO FORCE|(DISABLE|ENABLE) ROW LEVEL SECURITY|POLICY "/);
+    assert.doesNotMatch(migration0008, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
   });
 });
 

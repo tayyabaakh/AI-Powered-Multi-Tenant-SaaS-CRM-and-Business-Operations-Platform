@@ -1,1 +1,47 @@
 @import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --color-canvas: #edf1ef;
+  --color-surface: #ffffff;
+  --color-line: #cfd8d4;
+  --color-line-strong: #7f8f89;
+  --color-ink: #17231f;
+  --color-muted: #51605b;
+  --color-pine: #14524a;
+  --color-pine-deep: #0e3d37;
+  --color-pine-soft: #dcebe6;
+  --color-marigold: #f0b429;
+  --color-danger: #a5281b;
+  --color-danger-soft: #fbeae7;
+  --color-notice-soft: #fdf3d8;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* One focus style everywhere. The inner ring keeps it visible on colored surfaces. */
+  :focus-visible {
+    outline: 3px solid var(--color-marigold);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 1px var(--color-ink);
+  }
+
+  /* Edge adds its own button for showing a password; the app has one for all browsers. */
+  ::-ms-reveal {
+    display: none;
+  }
+
+  /* Focused by the app to continue reading there; nothing to operate. */
+  [tabindex='-1']:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+}

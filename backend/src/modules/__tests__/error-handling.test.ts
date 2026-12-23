@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it, mock } from 'node:test';
+import { DrizzleQueryError } from 'drizzle-orm';
 import type { Request, Response } from 'express';
 import pg from 'pg';
 import { z } from 'zod';
+import { sanitizeDbError } from '../../db/config.js';
 import { toLogSafeError } from '../../db/errors.js';
 import { validateRequest } from '../../middleware/validate.js';
 import { startHttpHarness, type HttpHarness } from '../../test-support/http-harness.js';
@@ -102,6 +104,17 @@ describe('toLogSafeError', () => {
       assert.equal(safe.table, 'users');
       assert.match(safe.stack ?? '', /at /);
       assert.doesNotMatch(JSON.stringify(safe), /private\.test|argon2/);
+    }
+  });
+
+  it('drops the values that Drizzle puts into its own error, whatever the cause', () => {
+    const values = ['maya@secret.example', '$argon2id$secret-hash'];
+    for (const cause of [new Error('Query read timeout'), undefined]) {
+      const error = new DrizzleQueryError('insert into "users" values ($1, $2)', values, cause);
+      const logged = JSON.stringify([toLogSafeError(error), sanitizeDbError(error)]);
+      assert.doesNotMatch(logged, /secret/);
+      assert.match(logged, /DrizzleQueryError/);
+      if (cause) assert.match(logged, /Query read timeout/);
     }
   });
 

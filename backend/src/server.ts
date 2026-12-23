@@ -3,22 +3,34 @@ import type { Server } from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
+import { endOnUncaughtErrors } from './config/process-errors.js';
 import { closePool, connectDb } from './db/client.js';
 import { sanitizeDbError } from './db/config.js';
 
+/** Longer than the hosts in front of the API keep theirs, so they never use a closed one. */
+const KEEP_ALIVE_MS = 120_000;
+
+endOnUncaughtErrors(logger);
+
 // A shared local .env may also hold the migration credentials; the API must not keep them.
+const hasMigrationCredentials = Boolean(process.env['DIRECT_DATABASE_URL']);
 delete process.env['DIRECT_DATABASE_URL'];
 
 let server: Server | null = null;
 let isShuttingDown = false;
 
 async function start(): Promise<void> {
+  if (env.NODE_ENV === 'production' && hasMigrationCredentials) {
+    throw new Error('DIRECT_DATABASE_URL must not be set for the API in production');
+  }
   await connectDb();
 
   const app = createApp();
   server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, 'NexaCRM backend server listening');
   });
+  server.keepAliveTimeout = KEEP_ALIVE_MS;
+  server.headersTimeout = KEEP_ALIVE_MS + 5_000;
 }
 
 async function shutdown(signal: string): Promise<void> {
