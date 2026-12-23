@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797968407874,
+      "tag": "0000_initial_multi_tenant_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797968451594,
+      "tag": "0001_rls_force_and_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797968849854,
+      "tag": "0002_users_rls_and_auth_lookup",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798024581780,
+      "tag": "0003_runtime_role_least_privilege",
+      "breakpoints": true
+    }
+  ]
+}

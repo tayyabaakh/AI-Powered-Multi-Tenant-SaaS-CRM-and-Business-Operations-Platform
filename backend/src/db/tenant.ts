@@ -1,0 +1,133 @@
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import pg from 'pg';
+import { z } from 'zod';
+import type { AppDatabase } from './client.js';
+import { STATEMENT_TIMEOUT_MS } from './config.js';
+import * as schema from './schema/index.js';
+
+export type TenantTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
+
+const uuidSchema = z.string().uuid('Identifier must be a valid UUID');
+
+/**
+ * Runs a transaction on a pooled connection that is always returned to the pool or destroyed.
+ *
+ * Drizzle 0.39's own pooled transaction never releases the connection when `BEGIN` fails, and
+ * returns it for reuse when `ROLLBACK` fails, possibly with tenant context still set. Here the
+ * connection is reused only after a confirmed COMMIT or ROLLBACK.
+ */
+async function runInTransaction<T>(
+  db: AppDatabase,
+  callback: (tx: TenantTransaction) => Promise<T>,
+): Promise<T> {
+  const pool = (db as AppDatabase & { $client?: unknown }).$client;
+  if (!(pool instanceof pg.Pool)) {
+    return db.transaction(callback);
+  }
+
+  const client = await pool.connect();
+  let callbackFailure: { error: unknown } | undefined;
+  let result: T;
+  try {
+    result = await drizzle(client, { schema }).transaction(async (tx) => {
+      try {
+        return await callback(tx);
+      } catch (error) {
+        callbackFailure = { error };
+        throw error;
+      }
+    });
+  } catch (error) {
+    // Drizzle rethrows the callback's own error only after ROLLBACK succeeded.
+    const rolledBack = callbackFailure !== undefined && callbackFailure.error === error;
+    client.release(!rolledBack);
+    throw callbackFailure ? callbackFailure.error : error;
+  }
+
+  client.release();
+  return result;
+}
+
+/**
+ * Executes a callback inside a PostgreSQL transaction scoped strictly to one tenant.
+ *
+ * Uses `set_config('app.current_org_id', $1, true)` so the setting is transaction-local
+ * and automatically cleared on `COMMIT` or `ROLLBACK` — mandatory for Neon PgBouncer
+ * transaction pooling safety.
+ *
+ * IMPORTANT: Callers must pass an `organizationId` verified server-side against an
+ * active `organization_members` record — never a raw unverified client value.
+ */
+export async function withTenantTransaction<T>(
+  organizationId: string,
+  callback: (tx: TenantTransaction) => Promise<T>,
+  db?: AppDatabase,
+): Promise<T> {
+  const parsedOrgId = uuidSchema.safeParse(organizationId);
+  if (!parsedOrgId.success) {
+    throw new Error('Invalid tenant context: organizationId must be a valid UUID');
+  }
+
+  const targetDb = db ?? (await import('./client.js')).getDb();
+  const validOrgId = parsedOrgId.data;
+
+  return runInTransaction(targetDb, async (tx) => {
+    await tx.execute(
+      sql`SELECT set_config('app.current_org_id', ${validOrgId}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+    );
+    return callback(tx);
+  });
+}
+
+/**
+ * Executes a callback inside a PostgreSQL transaction scoped strictly to one user identity.
+ *
+ * Uses `set_config('app.current_user_id', $1, true)` (transaction-local) so RLS policies
+ * on the global `users` table and `auth_list_user_organizations()` only expose the
+ * authenticated user's own rows and memberships.
+ */
+export async function withUserTransaction<T>(
+  userId: string,
+  callback: (tx: TenantTransaction) => Promise<T>,
+  db?: AppDatabase,
+): Promise<T> {
+  const parsedUserId = uuidSchema.safeParse(userId);
+  if (!parsedUserId.success) {
+    throw new Error('Invalid user context: userId must be a valid UUID');
+  }
+
+  const targetDb = db ?? (await import('./client.js')).getDb();
+  const validUserId = parsedUserId.data;
+
+  return runInTransaction(targetDb, async (tx) => {
+    await tx.execute(
+      sql`SELECT set_config('app.current_user_id', ${validUserId}, true), set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`,
+    );
+    return callback(tx);
+  });
+}
+
+/**
+ * Reads the currently active transaction-local tenant ID (returns `null` when unset).
+ */
+export async function getCurrentOrgId(tx: TenantTransaction): Promise<string | null> {
+  const result = await tx.execute<{ current_org_id: string | null }>(
+    sql`SELECT NULLIF(current_setting('app.current_org_id', true), '') AS current_org_id`,
+  );
+
+  const row = result.rows[0];
+  return row?.current_org_id ?? null;
+}
+
+/**
+ * Reads the currently active transaction-local user ID (returns `null` when unset).
+ */
+export async function getCurrentUserId(tx: TenantTransaction): Promise<string | null> {
+  const result = await tx.execute<{ current_user_id: string | null }>(
+    sql`SELECT NULLIF(current_setting('app.current_user_id', true), '') AS current_user_id`,
+  );
+
+  const row = result.rows[0];
+  return row?.current_user_id ?? null;
+}
